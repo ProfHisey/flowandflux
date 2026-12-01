@@ -8,28 +8,33 @@ import { rampWarm } from '../FourierLaw/FourierCanvas';
  * play and the cloud spreads. Nothing else happens — and that is the
  * module: concentration changing in time, before any talk of steady state.
  *
- * Two release geometries share the canvas:
+ * Three release geometries share the canvas — the course's n = 1, 2, 3:
  *   - 'plane': a thin band across the middle, columns shaded by walker
- *     density, against the 1D Gaussian (amber curve);
- *   - 'point': everything starts at the center and spreads radially,
- *     against the rms-radius prediction (amber ring). The screen has two
- *     axes, so the ring grows as sqrt(4Dt) and the caption says so — a
- *     real 3D release adds the third axis: sqrt(6Dt), which the 3D tab and
- *     the readouts carry.
+ *     density, against the 1D Gaussian (amber curve), sigma = sqrt(2Dt);
+ *   - 'line': a needle track running straight into the screen. The canvas
+ *     is its cross-section, and nothing net moves along the track, so a
+ *     2D walk is EXACT: amber ring at sqrt(4Dt);
+ *   - 'point': the walkers wander in all three axes (z is into the screen)
+ *     and the canvas is a thin slice through the release point. Walkers
+ *     fade as they leave the slice, so the cloud visibly dilutes faster
+ *     than the line's — t^{-3/2} vs t^{-1}. Ring and measured spread are
+ *     both the 3D rms distance, sqrt(6Dt).
  *
  * The walls reflect; the analytic overlay assumes an open medium. They
  * agree until the cloud feels the walls — and the caption owns up the
  * moment that happens rather than hiding it.
  */
 
-export type ReleaseMode = 'plane' | 'point';
+export type ReleaseMode = 'plane' | 'line' | 'point';
 export type BolusCargo = 'mass' | 'heat';
 
 export interface PulseStats {
-  /** Plane: sample std dev of walker x. Point: rms distance from center. Px.
+  /** Plane: sample std dev of walker x. Line: rms distance from the track
+   *  (2 axes). Point: rms distance from the point, z included (3 axes). Px.
    *  Heat cargo: the same, but ENERGY-weighted over the anchored lattice. */
   sigmaMeasured: number;
-  /** Plane: sqrt(2 D t). Point: sqrt(4 D t). Px, on the relevant visual D. */
+  /** sqrt(2nDt): plane sqrt(2Dt), line sqrt(4Dt), point sqrt(6Dt). Px, on
+   *  the relevant visual D. */
   sigmaPredicted: number;
   /** Visual seconds since the release. */
   t: number;
@@ -40,7 +45,14 @@ export interface PulseStats {
 interface Particle {
   x: number;
   y: number;
+  /** Depth into the screen, px from the release plane. Point mode only. */
+  z: number;
 }
+
+/** Axes a release spreads into: plane 1, line 2, point 3. */
+const nDims = (m: ReleaseMode) => (m === 'plane' ? 1 : m === 'line' ? 2 : 3);
+/** Half-thickness scale of the visible slice in point mode, px. */
+const SLICE = 9;
 
 const COUNT = 1200;
 const BINS = 40;
@@ -87,7 +99,7 @@ export function UnsteadyCanvas({
   const particlesRef = useRef<Particle[]>([]);
   const latERef = useRef<Float64Array | null>(null);
   const latMolsRef = useRef<LatticeMol[]>([]);
-  const latDimsRef = useRef({ nx: 0, ny: 0, cell: 0, x0: 0, y0: 0 });
+  const latDimsRef = useRef({ nx: 0, ny: 0, nz: 1, cell: 0, x0: 0, y0: 0 });
   const tRef = useRef(0);
   const emitRef = useRef(0);
   const zoomRef = useRef(1);
@@ -129,38 +141,53 @@ export function UnsteadyCanvas({
       // or the check fires every frame and the pulse restarts forever (the
       // frozen-peak bug of Aug 2026).
       const wantNy = 12;
+      // A point release needs the third axis: a 3D lattice, ny layers deep,
+      // of which the middle layer is drawn. Plane and line are exact in 2D.
+      const wantNz = mode === 'point' ? wantNy : 1;
       const wantCell = slabH / wantNy;
       const wantNx = Math.max(8, Math.floor(slabW / wantCell));
       const wantX0 = x0 + (slabW - wantNx * wantCell) / 2;
       if (
         !E ||
         dims.nx !== wantNx ||
+        dims.nz !== wantNz ||
         Math.abs(dims.x0 - wantX0) > 2 ||
         Math.abs(dims.cell - wantCell) > 1
       ) {
         const ny = wantNy;
+        const nz = wantNz;
         const cell = wantCell;
         const nx = wantNx;
-        dims = { nx, ny, cell, x0: wantX0, y0 };
+        dims = { nx, ny, nz, cell, x0: wantX0, y0 };
         latDimsRef.current = dims;
-        E = new Float64Array(nx * ny);
+        E = new Float64Array(nx * ny * nz);
         E.fill(E0);
+        const ic = Math.floor(nx / 2);
+        const rc = Math.floor(ny / 2);
+        const kc = Math.floor(nz / 2);
+        const at = (i: number, r: number, k: number) => (k * ny + r) * nx + i;
         if (mode === 'plane') {
-          const ic = Math.floor(nx / 2);
-          for (let r = 0; r < ny; r++) E[r * nx + ic] = E0 + SPIKE;
+          for (let r = 0; r < ny; r++) E[at(ic, r, 0)] = E0 + SPIKE;
         } else {
-          const ic = Math.floor(nx / 2);
-          const rc = Math.floor(ny / 2);
-          E[rc * nx + ic] = E0 + SPIKE * 3;
+          // Line: a heated wire seen end-on. Point: a hot spot, with its
+          // shoulder in the layers in front and behind as well.
+          E[at(ic, rc, kc)] = E0 + SPIKE * 3;
           for (const [di, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-            E[(rc + dr) * nx + (ic + di)] = E0 + SPIKE;
+            E[at(ic + di, rc + dr, kc)] = E0 + SPIKE;
+          }
+          if (mode === 'point') {
+            E[at(ic, rc, kc + 1)] = E0 + SPIKE;
+            E[at(ic, rc, kc - 1)] = E0 + SPIKE;
           }
         }
         latERef.current = E;
         latMolsRef.current = [];
       }
-      const { nx, ny, cell } = dims;
+      const { nx, ny, nz, cell } = dims;
       const gx0 = dims.x0;
+      const layer = nx * ny;
+      // Only the middle layer is drawn (the whole grid when nz = 1).
+      const mid = Math.floor(nz / 2) * layer;
       const DLAT = EXH * cell * cell;
 
       if (dtH > 0) {
@@ -169,21 +196,29 @@ export function UnsteadyCanvas({
         const nSub = Math.max(1, Math.ceil(total / 0.1));
         const eps = total / nSub;
         for (let sub = 0; sub < nSub; sub++) {
-          const dE = new Float64Array(nx * ny);
-          for (let r = 0; r < ny; r++) {
-            for (let i = 0; i < nx; i++) {
-              const idx = r * nx + i;
-              if (i < nx - 1) {
-                const give = eps * E[idx] * (0.5 + Math.random());
-                const take = eps * E[idx + 1] * (0.5 + Math.random());
-                dE[idx] += take - give;
-                dE[idx + 1] += give - take;
-              }
-              if (r < ny - 1) {
-                const give = eps * E[idx] * (0.5 + Math.random());
-                const take = eps * E[idx + nx] * (0.5 + Math.random());
-                dE[idx] += take - give;
-                dE[idx + nx] += give - take;
+          const dE = new Float64Array(E.length);
+          for (let k = 0; k < nz; k++) {
+            for (let r = 0; r < ny; r++) {
+              for (let i = 0; i < nx; i++) {
+                const idx = k * layer + r * nx + i;
+                if (i < nx - 1) {
+                  const give = eps * E[idx] * (0.5 + Math.random());
+                  const take = eps * E[idx + 1] * (0.5 + Math.random());
+                  dE[idx] += take - give;
+                  dE[idx + 1] += give - take;
+                }
+                if (r < ny - 1) {
+                  const give = eps * E[idx] * (0.5 + Math.random());
+                  const take = eps * E[idx + nx] * (0.5 + Math.random());
+                  dE[idx] += take - give;
+                  dE[idx + nx] += give - take;
+                }
+                if (k < nz - 1) {
+                  const give = eps * E[idx] * (0.5 + Math.random());
+                  const take = eps * E[idx + layer] * (0.5 + Math.random());
+                  dE[idx] += take - give;
+                  dE[idx + layer] += give - take;
+                }
               }
             }
           }
@@ -209,7 +244,7 @@ export function UnsteadyCanvas({
         latMolsRef.current = mols;
       }
       const uRef = SPIKE * 0.25; // fixed reference: early frames saturate,
-      const uOf = (n: number) => Math.min(1, Math.max(0, (E[n] - E0) / uRef));
+      const uOf = (n: number) => Math.min(1, Math.max(0, (E[mid + n] - E0) / uRef));
       for (let n = 0; n < mols.length; n++) {
         const q = mols[n];
         const amp = 0.6 + 4.4 * uOf(n);
@@ -276,7 +311,7 @@ export function UnsteadyCanvas({
         ctx.rect(x0, y0, slabW, slabH);
         ctx.clip();
         for (const [tt, alpha] of [[t / 4, 0.3], [t / 2, 0.5], [t, 1]] as const) {
-          const rr = Math.sqrt(4 * DLAT * tt);
+          const rr = Math.sqrt(2 * nDims(mode) * DLAT * tt);
           ctx.strokeStyle = amber;
           ctx.globalAlpha = alpha;
           ctx.lineWidth = tt === t ? 2 : 1.25;
@@ -298,7 +333,9 @@ export function UnsteadyCanvas({
       ctx.fillText(
         mode === 'plane'
           ? 'a sheet of energy is deposited here at t = 0'
-          : 'a hot spot is deposited here at t = 0',
+          : mode === 'line'
+            ? 'a heated wire, running into the screen, pulses here at t = 0'
+            : 'a hot spot is deposited here at t = 0 — this is a slice through it',
         xc,
         y0 - 10,
       );
@@ -307,7 +344,9 @@ export function UnsteadyCanvas({
       ctx.fillText(
         mode === 'plane'
           ? 'the molecules never move — the energy hops the bonds'
-          : 'the molecules never move — amber ring: rms radius √(4Dt), two axes on screen',
+          : mode === 'line'
+            ? 'the molecules never move — amber ring: rms distance from the wire, √(4Dt)'
+            : 'energy also escapes in front and behind — amber ring: 3D rms radius √(6Dt)',
         x0,
         y1 + 20,
       );
@@ -319,24 +358,28 @@ export function UnsteadyCanvas({
       if (emitRef.current >= 0.4 && onStats) {
         let wSum = 0;
         let m1 = 0;
-        for (let r = 0; r < ny; r++) {
-          for (let i = 0; i < nx; i++) {
-            const w = E[r * nx + i] - E0;
-            const x = gx0 + (i + 0.5) * cell;
-            const y = y0 + (r + 0.5) * cell;
-            wSum += w;
-            m1 += mode === 'plane' ? w * (x - xc) ** 2 : w * ((x - xc) ** 2 + (y - yc) ** 2);
+        const zc = (nz * cell) / 2;
+        for (let k = 0; k < nz; k++) {
+          const z = (k + 0.5) * cell - zc;
+          for (let r = 0; r < ny; r++) {
+            for (let i = 0; i < nx; i++) {
+              const w = E[k * layer + r * nx + i] - E0;
+              const x = gx0 + (i + 0.5) * cell;
+              const y = y0 + (r + 0.5) * cell;
+              wSum += w;
+              m1 += mode === 'plane'
+                ? w * (x - xc) ** 2
+                : w * ((x - xc) ** 2 + (y - yc) ** 2 + (nz > 1 ? z * z : 0));
+            }
           }
         }
         const sigmaM = wSum > 0 ? Math.sqrt(m1 / wSum) : 0;
-        const sigmaP =
-          mode === 'plane' ? Math.sqrt(2 * DLAT * t) : Math.sqrt(4 * DLAT * t);
+        const sigmaP = Math.sqrt(2 * nDims(mode) * DLAT * t);
         onStats({
           sigmaMeasured: sigmaM,
           sigmaPredicted: sigmaP,
           t,
-          touchingWalls:
-            mode === 'plane' ? sigmaP > 0.27 * slabW : sigmaP > 0.42 * Math.min(slabW, slabH),
+          touchingWalls: wallsFelt(mode, Math.sqrt(2 * DLAT * t), slabW, slabH),
         });
         emitRef.current = 0;
       }
@@ -351,8 +394,12 @@ export function UnsteadyCanvas({
       for (let i = 0; i < COUNT; i++) {
         list.push(
           mode === 'plane'
-            ? { x: xc + (Math.random() - 0.5) * 6, y: y0 + Math.random() * slabH }
-            : { x: xc + (Math.random() - 0.5) * 6, y: yc + (Math.random() - 0.5) * 6 },
+            ? { x: xc + (Math.random() - 0.5) * 6, y: y0 + Math.random() * slabH, z: 0 }
+            : {
+                x: xc + (Math.random() - 0.5) * 6,
+                y: yc + (Math.random() - 0.5) * 6,
+                z: mode === 'point' ? (Math.random() - 0.5) * 6 : 0,
+              },
         );
       }
     }
@@ -360,9 +407,17 @@ export function UnsteadyCanvas({
     if (dt > 0) {
       tRef.current += dt;
       const sigmaStep = Math.sqrt(2 * D_VIS * dt);
+      // Point mode: the box is a cube, as deep as it is tall.
+      const zH = slabH / 2;
+      const walkZ = mode === 'point';
       for (const q of list) {
         q.x += sigmaStep * gauss();
         q.y += sigmaStep * gauss();
+        if (walkZ) {
+          q.z += sigmaStep * gauss();
+          if (q.z < -zH) q.z = -2 * zH - q.z;
+          if (q.z > zH) q.z = 2 * zH - q.z;
+        }
         if (q.x < x0) q.x = x0 + (x0 - q.x);
         if (q.x > x1) q.x = x1 - (q.x - x1);
         if (q.y < y0) q.y = y0 + (y0 - q.y);
@@ -392,12 +447,26 @@ export function UnsteadyCanvas({
       }
     }
 
-    // The walkers.
-    ctx.fillStyle = dark ? 'rgba(226,232,240,0.75)' : 'rgba(15,23,42,0.55)';
-    for (const q of list) {
-      ctx.beginPath();
-      ctx.arc(q.x, q.y, 1.4, 0, Math.PI * 2);
-      ctx.fill();
+    // The walkers. In point mode they fade with distance from the slice
+    // through the release point: the ones that have wandered out of the
+    // screen plane are ghosts, and there are more of them every second.
+    if (mode === 'point') {
+      const rgb = dark ? '226,232,240' : '15,23,42';
+      const top = dark ? 0.8 : 0.6;
+      for (const q of list) {
+        const a = 0.07 + (top - 0.07) * Math.exp(-(q.z * q.z) / (2 * SLICE * SLICE));
+        ctx.fillStyle = `rgba(${rgb},${a.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.fillStyle = dark ? 'rgba(226,232,240,0.75)' : 'rgba(15,23,42,0.55)';
+      for (const q of list) {
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     const amber = dark ? '#fbbf24' : '#d97706';
@@ -432,14 +501,14 @@ export function UnsteadyCanvas({
       ctx.stroke();
       ctx.setLineDash([]);
     } else {
-      // Radial prediction: rms radius now, ghosts at t/2 and t/4. On a
-      // two-axis screen the rms radius is sqrt(4Dt); the caption owns that.
+      // Radial prediction: rms distance now, ghosts at t/2 and t/4.
+      // sqrt(4Dt) from a line, sqrt(6Dt) from a point (z counted).
       ctx.save();
       ctx.beginPath();
       ctx.rect(x0, y0, slabW, slabH);
       ctx.clip();
       for (const [tt, alpha] of [[t / 4, 0.3], [t / 2, 0.5], [t, 1]] as const) {
-        const rr = Math.sqrt(4 * D_VIS * tt);
+        const rr = Math.sqrt(2 * nDims(mode) * D_VIS * tt);
         ctx.strokeStyle = amber;
         ctx.globalAlpha = alpha;
         ctx.lineWidth = tt === t ? 2 : 1.25;
@@ -468,16 +537,26 @@ export function UnsteadyCanvas({
     ctx.font = '500 11px ui-sans-serif, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
-      mode === 'plane' ? 'capsule releases here at t = 0' : 'depot releases here at t = 0',
+      mode === 'plane'
+        ? 'capsule releases here at t = 0'
+        : mode === 'line'
+          ? 'needle track runs straight into the screen — this is its cross-section'
+          : 'depot releases at a point — this is a thin slice through it',
       xc,
       y0 - 10,
     );
     ctx.textAlign = 'right';
     ctx.fillStyle = dark ? '#64748b' : '#94a3b8';
     ctx.fillText(`t = ${t.toFixed(1)} s (visual clock)`, x1, y1 + 20);
-    if (mode === 'point') {
+    if (mode !== 'plane') {
       ctx.textAlign = 'left';
-      ctx.fillText('amber ring: rms radius √(4Dt) — two axes on screen; 3D adds one more', x0, y1 + 20);
+      ctx.fillText(
+        mode === 'line'
+          ? 'amber ring: rms distance from the track, √(4Dt) — exact, two axes'
+          : 'faded = out of the slice · amber ring: 3D rms radius √(6Dt)',
+        x0,
+        y1 + 20,
+      );
     }
 
     // Stats.
@@ -498,16 +577,15 @@ export function UnsteadyCanvas({
         sigmaP = Math.sqrt(2 * D_VIS * t);
       } else {
         let sumR2 = 0;
-        for (const q of list) sumR2 += (q.x - xc) ** 2 + (q.y - yc) ** 2;
+        for (const q of list) sumR2 += (q.x - xc) ** 2 + (q.y - yc) ** 2 + q.z * q.z;
         sigmaM = Math.sqrt(sumR2 / list.length);
-        sigmaP = Math.sqrt(4 * D_VIS * t);
+        sigmaP = Math.sqrt(2 * nDims(mode) * D_VIS * t);
       }
       onStats({
         sigmaMeasured: sigmaM,
         sigmaPredicted: sigmaP,
         t,
-        touchingWalls:
-          mode === 'plane' ? sigmaP > 0.27 * slabW : sigmaP > 0.42 * Math.min(slabW, slabH),
+        touchingWalls: wallsFelt(mode, Math.sqrt(2 * D_VIS * t), slabW, slabH),
       });
       emitRef.current = 0;
     }
@@ -525,8 +603,21 @@ export function UnsteadyCanvas({
           ? 'An anchored lattice of molecules with an energy pulse spreading through the bonds, compared against the analytic prediction'
           : mode === 'plane'
             ? 'A capsule releasing particles that spread by random walk, compared against the analytic Gaussian'
-            : 'A point release of particles spreading radially by random walk, compared against the predicted rms radius'
+            : mode === 'line'
+              ? 'The cross-section of a line release: particles spreading radially from a needle track by random walk, compared against the predicted rms distance'
+              : 'A slice through a point release: particles spreading in three dimensions, fading as they leave the slice, compared against the predicted rms radius'
       }
     />
   );
+}
+
+/** Has the open-medium prediction stopped applying? Judged on the per-axis
+ *  spread sqrt(2Dt): along x for a plane; against the tight dimension for a
+ *  line (the old 0.42 x sqrt(4Dt) threshold, per axis); earlier for a point,
+ *  which is walled on TWO short axes (y and the hidden z, a cube as deep as
+ *  it is tall). Monte Carlo, Nov 30 2026: at the line's 0.297 H a point
+ *  cloud reads 9% under sqrt(6Dt) (a line 6.7%); at 0.24 H it reads 4%. */
+function wallsFelt(mode: ReleaseMode, sigma1: number, slabW: number, slabH: number): boolean {
+  if (mode === 'plane') return sigma1 > 0.27 * slabW;
+  return sigma1 > (mode === 'point' ? 0.24 : 0.297) * Math.min(slabW, slabH);
 }

@@ -14,10 +14,12 @@ import {
   shearRate, shearStress, velocity, type NewtonParams,
 } from '../src/lib/newton';
 import {
-  concentration as unsteadyC, concentrationPoint, diffusionTime,
-  peak as unsteadyPeak, peakPoint, sigma as unsteadySigma, sigmaPoint,
+  concentration as unsteadyC, concentrationLine, concentrationN, concentrationPoint,
+  diffusionTime, diffusionTimeN, peak as unsteadyPeak, peakLine, peakPoint, profileN,
+  releaseDims, releaseStrength, sigma as unsteadySigma, sigmaLine, sigmaN, sigmaPoint,
   type UnsteadyParams,
 } from '../src/lib/unsteady';
+import { PRESETS as bolusPresets } from '../src/modules/UnsteadyDiffusion/presets';
 import {
   biot, halfLife, heatRate as coolQ, massFlux, tau,
   temperature as coolT, totalEnergy, type CoolingParams,
@@ -319,7 +321,7 @@ check('1 poise = 0.1 Pa s', close(poiseToPaS(1), 0.1, 1e-12));
 // ==========================================================================
 
 console.log('\nUnsteady diffusion: the spreading Gaussian');
-const pulse: UnsteadyParams = { D: 1e-6, M: 1e-8, A: 1, t: 100, Lint: 0.01 };
+const pulse: UnsteadyParams = { D: 1e-6, M: 1e-8, A: 1, t: 100, Lint: 0.01, Lline: 1 };
 
 // --- 17. Conservation: the area under C(x,t) is M/A at every instant -------
 for (const t of [10, 100, 1000]) {
@@ -2151,5 +2153,82 @@ console.log('\nSurface film: Robin, and why the collapse breaks');
       !Number.isFinite(literal), String(literal));
   }
 }
+// ==========================================================================
+// Bolus: the LINE release, and the one formula behind all three geometries
+// ==========================================================================
+console.log('\nBolus: plane, line, point — C = M_n/(4 pi D t)^{n/2} e^{-r^2/4Dt}');
+{
+  // --- Line release: conservation per unit length, <r^2> = 4Dt, the PDE.
+  const D = 2e-6, t = 3600, MperL = 1e-9;
+  const s1 = unsteadySigma(D, t);
+  const h = (10 * s1) / 4000;
+  let total = 0, num = 0;
+  for (let i = 0; i < 4000; i++) {
+    const r = h * (i + 0.5);
+    const dA = 2 * Math.PI * r * h;
+    total += concentrationLine(MperL, D, t, r) * dA;
+    num += r * r * concentrationLine(MperL, D, t, r) * dA;
+  }
+  check('line release: integral of C over the cross-section = M/L', close(total, MperL, 1e-5), String(total));
+  check('line: <r^2> integrates to 4Dt', close(num / MperL, 4 * D * t, 1e-4), `${num / MperL} vs ${4 * D * t}`);
+  check('line: sigma_r^2 = 2 x sigma_planar^2 — 2Dt per axis, two axes',
+    close(sigmaLine(D, t) ** 2, 2 * unsteadySigma(D, t) ** 2, 1e-12));
+  check('line: peak falls as 1/t: C(0, 2t)/C(0, t) = 1/2',
+    close(peakLine(MperL, D, 2 * t) / peakLine(MperL, D, t), 0.5, 1e-12));
+  // Cylindrical diffusion equation: dC/dt = D (1/r) d/dr (r dC/dr).
+  const r0 = 0.7 * s1, dr = 1e-4 * s1, dtn = 1e-4 * t;
+  const lhs = (concentrationLine(MperL, D, t + dtn, r0) - concentrationLine(MperL, D, t - dtn, r0)) / (2 * dtn);
+  const fl = (r: number) => r * ((concentrationLine(MperL, D, t, r + dr) - concentrationLine(MperL, D, t, r - dr)) / (2 * dr));
+  const rhs = (D / r0) * ((fl(r0 + dr) - fl(r0 - dr)) / (2 * dr));
+  check('line: satisfies the cylindrical diffusion equation', close(lhs, rhs, 1e-3), `${lhs} vs ${rhs}`);
+}
+{
+  // --- The needle-track preset, worked by hand.
+  // 1 nmol along 1 cm, D = 2e-6 cm^2/s, t = 3600 s.
+  // sigma_r = sqrt(4 D t) = sqrt(0.0288) = 0.1697 cm.
+  // C(0) = (M/L)/(4 pi D t) = 1e-9 / 0.090478 = 1.1052e-8 mol/cm^3.
+  // 2 mm mark: t = L^2/(2 n D) = 0.04 / 8e-6 = 5000 s = 83 min.
+  const needle = bolusPresets.find((q) => q.id === 'needle');
+  check('needle preset exists and is a line release', !!needle && needle.release === 'line');
+  if (needle) {
+    const q = needle.params;
+    check('needle: sigma_r = sqrt(4Dt) = 0.170 cm', close(sigmaLine(q.D, q.t), 0.16971, 1e-4), String(sigmaLine(q.D, q.t)));
+    check('needle: C(0) = 1.105e-8 mol/cm^3',
+      close(peakLine(releaseStrength(q, 'line'), q.D, q.t), 1.1052e-8, 1e-3),
+      String(peakLine(releaseStrength(q, 'line'), q.D, q.t)));
+    check('needle: 2 mm takes L^2/4D = 5000 s', close(diffusionTimeN(q.Lint, q.D, 2), 5000, 1e-12));
+  }
+  const still = bolusPresets.find((q) => q.id === 'stillwater');
+  check('still water (point): L^2/6a = 117 s, L^2/2a = 350 s (prose: ~2 min, ~6 min)',
+    !!still && close(diffusionTimeN(1, 1.43e-3, 3), 116.55, 1e-3) && close(diffusionTimeN(1, 1.43e-3, 1), 349.65, 1e-3));
+}
+{
+  // --- The general form crosses off to each case exactly.
+  const D = 3e-6, t = 250, M = 2e-9, A = 0.5, Lline = 1.5;
+  const p: UnsteadyParams = { D, M, A, t, Lint: 0.1, Lline };
+  let worst = 0;
+  for (const r of [0, 0.01, 0.03, 0.06]) {
+    worst = Math.max(worst,
+      Math.abs(concentrationN(1, releaseStrength(p, 'plane'), D, t, r) / unsteadyC(p, r) - 1),
+      Math.abs(concentrationN(2, releaseStrength(p, 'line'), D, t, r) / concentrationLine(M / Lline, D, t, r) - 1),
+      Math.abs(concentrationN(3, releaseStrength(p, 'point'), D, t, r) / concentrationPoint(M, D, t, r) - 1));
+  }
+  check('general form, n = 1/2/3, equals the plane/line/point solutions', worst < 1e-12, String(worst));
+  check('releaseDims: plane 1, line 2, point 3',
+    releaseDims('plane') === 1 && releaseDims('line') === 2 && releaseDims('point') === 3);
+  check('sigma_n = sqrt(2nDt) matches sigma, sigmaLine, sigmaPoint',
+    close(sigmaN(1, D, t), unsteadySigma(D, t), 1e-12) && close(sigmaN(2, D, t), sigmaLine(D, t), 1e-12) &&
+    close(sigmaN(3, D, t), sigmaPoint(D, t), 1e-12));
+  check('peak decay exponents -1/2, -1, -3/2 (C(0,4t)/C(0,t) = 1/2, 1/4, 1/8)',
+    [1, 2, 3].every((n) => close(concentrationN(n as 1 | 2 | 3, 1, D, 4 * t, 0) / concentrationN(n as 1 | 2 | 3, 1, D, t, 0), Math.pow(2, -n), 1e-12)));
+  check('diffusion clock L^2/(2nD): n = 1 equals the classic L^2/2D',
+    close(diffusionTimeN(0.01, 1e-6, 1), diffusionTime(0.01, 1e-6), 1e-12));
+  check('diffusion clock: the time for sigma_n to reach L is L^2/(2nD)',
+    [1, 2, 3].every((n) => close(sigmaN(n as 1 | 2 | 3, D, diffusionTimeN(0.07, D, n as 1 | 2 | 3)), 0.07, 1e-12)));
+  const pr = profileN(2, M / Lline, D, t, 100);
+  check('profileN: starts at the source with the line peak, ghosts higher at the center',
+    pr[0].r === 0 && close(pr[0].C, peakLine(M / Lline, D, t), 1e-12) && pr[0].Cquarter > pr[0].Chalf && pr[0].Chalf > pr[0].C);
+}
+
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} FAILED`}`);
 process.exit(failures === 0 ? 0 : 1);

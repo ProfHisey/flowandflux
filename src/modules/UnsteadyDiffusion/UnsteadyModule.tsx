@@ -7,11 +7,11 @@ import { Slider } from '../../components/ui/Slider';
 import { EquationCard } from '../../components/ui/EquationCard';
 
 import {
-  diffusionTime,
-  peak,
-  peakPoint,
-  sigma,
-  sigmaPoint,
+  concentrationN,
+  diffusionTimeN,
+  releaseDims,
+  releaseStrength,
+  sigmaN,
   type UnsteadyParams,
 } from '../../lib/unsteady';
 import { molPerCm3TomM } from '../../lib/fick';
@@ -45,16 +45,17 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
 
   const preset = PRESETS.find((p) => p.id === presetId);
 
+  // The course's general form: n axes, M_n = M/A, M/L or M.
+  const n = releaseDims(release);
   const derived = useMemo(
     () => ({
-      sigma:
-        release === 'plane' ? sigma(params.D, params.t) : sigmaPoint(params.D, params.t),
+      sigma: sigmaN(n, params.D, params.t),
       peakmM: molPerCm3TomM(
-        release === 'plane' ? peak(params) : peakPoint(params.M, params.D, params.t),
+        concentrationN(n, releaseStrength(params, release), params.D, params.t, 0),
       ),
-      tDiff: diffusionTime(params.Lint, params.D),
+      tDiff: diffusionTimeN(params.Lint, params.D, n),
     }),
-    [params, release],
+    [params, release, n],
   );
 
   return (
@@ -68,14 +69,20 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
             title={
               cargo === 'heat'
                 ? 'The heat pulse'
-                : release === 'plane' ? 'The capsule release' : 'The depot release'
+                : release === 'plane'
+                  ? 'The capsule release'
+                  : release === 'line'
+                    ? 'The needle-track release'
+                    : 'The depot release'
             }
             subtitle={
               cargo === 'heat'
                 ? 'The molecules are already everywhere — and they stay put. Only the energy spreads.'
                 : release === 'plane'
                   ? 'All the particles start in the middle. Everything after that is unbiased wandering.'
-                  : 'All the particles start at one point. The cloud is a sphere from the first instant.'
+                  : release === 'line'
+                    ? 'All the particles start along one line. Seen end-on, the cloud is a widening disk.'
+                    : 'All the particles start at one point. The cloud is a sphere from the first instant.'
             }
             right={
               <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -85,7 +92,7 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
                     value={dim}
                     options={[
                       { value: '2d', label: '2D', title: 'The release against its analytic prediction — drag to pan, scroll to zoom' },
-                      { value: '3d', label: '3D', title: 'Point release: σ = √(6Dt) — drag to orbit' },
+                      { value: '3d', label: '3D', title: `${release[0].toUpperCase()}${release.slice(1)} release: σ = √(${2 * n}Dt) — drag to orbit` },
                     ]}
                     onChange={setDim}
                   />
@@ -118,6 +125,7 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
               ) : (
                 <Bolus3DCanvas
                   cargo={cargo}
+                  geom={release}
                   releaseTick={releaseTick}
                   running={running}
                   dark={dark}
@@ -126,9 +134,12 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
             </div>
             {dim === '3d' && (
               <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                The point-release version: a release spreads as a SPHERE, and the amber
-                wireframe is the prediction σ = √(6Dt) — 2Dt per axis, three axes.
-                The 2D tab's planar release uses √(2Dt); geometry decides the factor.
+                {release === 'plane'
+                  ? 'A plane release thickens along ONE axis: the amber frames are x = ±√(2Dt). The walkers wander along the sheet too, but a sheet that fills the box stays filled, so only the thickness changes.'
+                  : release === 'line'
+                    ? 'A line release spreads as a CYLINDER around its track: σ = √(4Dt), 2Dt per axis, two axes. Walkers drift along the track as well, and it changes nothing — which is exactly why the line is a two-axis problem.'
+                    : 'A point release spreads as a SPHERE: σ = √(6Dt), 2Dt per axis, three axes.'}{' '}
+                Same walk in every case; geometry only decides how many axes share it.
               </p>
             )}
             {dim === '2d' && stats && (
@@ -153,7 +164,9 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
                 hint={
                   release === 'plane'
                     ? '√(2Dt) — how far the cloud has spread'
-                    : '√(6Dt) — rms radius: 2Dt per axis, three axes'
+                    : release === 'line'
+                      ? '√(4Dt) — rms distance from the line: 2Dt per axis, two axes'
+                      : '√(6Dt) — rms radius: 2Dt per axis, three axes'
                 }
               />
               {cargo === 'mass' ? (
@@ -164,13 +177,15 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
                   hint={
                     release === 'plane'
                       ? 'the peak — falls as 1/√t'
-                      : 'the peak — falls as t^(−3/2), one √t per axis'
+                      : release === 'line'
+                        ? 'on the line — falls as 1/t, one √t per axis'
+                        : 'the peak — falls as t^(−3/2), one √t per axis'
                   }
                 />
               ) : (
                 <Stat
                   label={<InlineMath math="\theta(0,t)" />}
-                  value={release === 'plane' ? '∝ 1/√t' : '∝ t^(−3/2)'}
+                  value={release === 'plane' ? '∝ 1/√t' : release === 'line' ? '∝ 1/t' : '∝ t^(−3/2)'}
                   unit=""
                   hint="the hot spot dilutes as it spreads — same law, thermal cargo"
                 />
@@ -198,7 +213,7 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
                 value={timeS(derived.tDiff)}
                 unit=""
                 tone="warm"
-                hint="L²/2D — the diffusion clock"
+                hint={`L²/${2 * n}D — when σ reaches L (n = ${n})`}
               />
               <Stat
                 label={<InlineMath math={release === 'plane' ? '2\\sigma' : '2\\sigma_r'} />}
@@ -207,7 +222,9 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
                 hint={
                   release === 'plane'
                     ? '~95% of the released amount lies within ±2σ'
-                    : 'the effective reach of the dose — the treated region'
+                    : release === 'line'
+                      ? 'the reach around the track — the treated sleeve'
+                      : 'the effective reach of the dose — the treated region'
                 }
               />
             </div>
@@ -247,8 +264,9 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
                 label="Release geometry"
                 value={release}
                 options={[
-                  { value: 'plane', label: 'Plane', title: 'A thin sheet released across a plane — spreads along one axis' },
-                  { value: 'point', label: 'Point', title: 'Everything released at one point — a depot injection, a hot spot; spreads as a sphere' },
+                  { value: 'plane', label: 'Plane', title: 'A thin sheet released across a plane — spreads along one axis, n = 1' },
+                  { value: 'line', label: 'Line', title: 'Released along a line — a needle track, a heated wire; spreads as a cylinder, n = 2' },
+                  { value: 'point', label: 'Point', title: 'Everything released at one point — a depot injection, a hot spot; spreads as a sphere, n = 3' },
                 ]}
                 onChange={(m) => {
                   setRelease(m);
@@ -296,6 +314,19 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
                   onChange={(v) => set('A', v)}
                 />
               )}
+              {release === 'line' && cargo === 'mass' && (
+                <Slider
+                  label="Line length"
+                  unit="cm"
+                  value={params.Lline}
+                  min={1e-4}
+                  max={100}
+                  log
+                  format={sci}
+                  onChange={(v) => set('Lline', v)}
+                  hint="The line formula divides by it: M/L is the amount per length of track."
+                />
+              )}
               <Slider
                 label="Time since release, t"
                 value={params.t}
@@ -313,7 +344,7 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
                 log
                 format={lengthCm}
                 onChange={(v) => set('Lint', v)}
-                hint="How far do the molecules need to get? The tL readout answers with L²/2D."
+                hint="How far do the molecules need to get? The tL readout answers with L²/2nD: n = 1, 2, 3 for plane, line, point."
               />
             </div>
           </Panel>
@@ -397,25 +428,29 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
           />
 
           <EquationCard
-            title="The spreading Gaussian"
-            latex={String.raw`C(x,t) = \frac{M/A}{\sqrt{4\pi D t}}\;e^{-x^{2}/4Dt}`}
-            note="The solution for an instantaneous planar release in an open medium. The area under it is M/A at every instant — nothing appears or disappears — so as the width grows as √t, the peak must fall as 1/√t. Shape as bookkeeping."
-            defaultOpen={false}
-          />
-
-          <EquationCard
-            title="The point release — one Gaussian per axis"
-            latex={String.raw`C(r,t) = \frac{M}{(4\pi D t)^{3/2}}\;e^{-r^{2}/4Dt}, \qquad \sqrt{\langle r^2\rangle} = \sqrt{6Dt}`}
-            note="A depot injection, an ink drop: the same Gaussian, cubed — one factor of √(4πDt) per axis, so the peak falls as t^(−3/2) and dilution is brutally fast. The rms radius stacks 2Dt from each axis: √(6Dt). After an hour, a nanomole of drug with D = 2×10⁻⁶ cm²/s has reached about 2 mm — which is why a depot must sit next to its target, and why tissue beyond a millimeter or two of any source needs blood vessels to feed it."
-            defaultOpen={false}
+            title="Plane, line, point — one formula"
+            latex={String.raw`C(r,t) = \frac{M_n}{(4\pi D t)^{n/2}}\;e^{-r^{2}/4Dt}`}
+            terms={[
+              { symbol: 'n = 1,\\; M_1 = M/A', meaning: 'plane — r is |x|; mol per area', maps: 'Plane' },
+              { symbol: 'n = 2,\\; M_2 = M/L', meaning: 'line — r from the line; mol per length', maps: 'Line' },
+              { symbol: 'n = 3,\\; M_3 = M', meaning: 'point — r from the point; mol', maps: 'Point' },
+            ]}
+            note={
+              release === 'plane'
+                ? 'Cross off to n = 1: the instantaneous planar release. The area under it is M/A at every instant — nothing appears or disappears — so as the width grows as √t, the peak must fall as 1/√t. Shape as bookkeeping.'
+                : release === 'line'
+                  ? 'Cross off to n = 2: a needle track, a leaking fiber, a heated wire. One factor of √(4πDt) per axis it spreads into, so the peak falls as 1/t. Left along a 1 cm track, the depot\'s nanomole reaches σᵣ ≈ 1.7 mm in an hour with a peak of about a third of the depot\'s — the same dose, shared along a centimeter.'
+                  : 'Cross off to n = 3: a depot injection, an ink drop. The same Gaussian, cubed, so the peak falls as t^(−3/2) and dilution is brutally fast. After an hour, a nanomole of drug with D = 2×10⁻⁶ cm²/s has reached about 2 mm — which is why a depot must sit next to its target, and why tissue beyond a millimeter or two of any source needs blood vessels to feed it.'
+            }
+            defaultOpen={true}
           />
         </div>
 
         <div className="space-y-4">
           <EquationCard
             title="The diffusion clock"
-            latex={String.raw`\sigma = \sqrt{2Dt} \qquad\Longleftrightarrow\qquad t_L = \frac{L^{2}}{2D}`}
-            note="The most useful number in transport. Twice as far takes four times as long: 0.5 µs across a synapse, 50 s across 100 µm of tissue, 28 hours across a centimeter of unstirred tea, 5 days across a still room. Below ~100 µm diffusion is free and instant; beyond ~1 mm it is hopeless — which is why cells are small, tissues are threaded with capillaries, and everything else gets stirred or pumped."
+            latex={String.raw`\sigma = \sqrt{2nDt} \qquad\Longleftrightarrow\qquad t_L = \frac{L^{2}}{2nD}`}
+            note="The most useful number in transport. Twice as far takes four times as long — in any geometry; n only shifts the constant. Across a slab (n = 1): 0.5 µs across a synapse, 50 s across 100 µm of tissue, 28 hours across a centimeter of unstirred tea, 5 days across a still room. Below ~100 µm diffusion is free and instant; beyond ~1 mm it is hopeless — which is why cells are small, tissues are threaded with capillaries, and everything else gets stirred or pumped."
             defaultOpen={true}
           />
 
@@ -452,6 +487,8 @@ function SpreadReadout({
   mode: ReleaseMode;
   cargo?: BolusCargo;
 }) {
+  const pred =
+    mode === 'plane' ? '√(2Dt)' : mode === 'line' ? '√(4Dt), two axes' : '√(6Dt), three axes';
   return (
     <div className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-800/50">
       <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 font-mono text-xs tabular-nums">
@@ -459,7 +496,7 @@ function SpreadReadout({
           measured {mode === 'plane' ? 'σ' : 'rms r'} = {stats.sigmaMeasured.toFixed(1)} px
         </span>
         <span className="text-amber-700 dark:text-amber-300">
-          {mode === 'plane' ? '√(2Dt)' : '√(4Dt), two axes'} predicts {stats.sigmaPredicted.toFixed(1)} px
+          {pred} predicts {stats.sigmaPredicted.toFixed(1)} px
         </span>
         <span className="ml-auto text-[11px] font-normal text-slate-500 dark:text-slate-400">
           t = {stats.t.toFixed(1)} s · visual clock
@@ -481,7 +518,7 @@ function SpreadReadout({
               <>
                 The spread of the ENERGY — measured as the energy-weighted width of
                 the lattice's own field — against{' '}
-                {mode === 'plane' ? '√(2Dt)' : '√(4Dt), the two axes you can see'} on
+                {pred} on
                 the exchange rule's own clock. No site consulted that formula; hot sites simply hand more
                 energy to their neighbors than they get back, and the Gaussian
                 emerges. The matter never moves an inch.
@@ -489,8 +526,8 @@ function SpreadReadout({
             ) : (
               <>
                 The spread of the walkers, measured directly, against Einstein's{' '}
-                ⟨x²⟩ = 2Dt on the same clock — two independent measurements of one
-                number. The cloud runs on a visual D (real diffusion at this scale
+                ⟨x²⟩ = 2Dt per axis on the same clock — two independent measurements
+                of one number.{mode === 'point' && ' The point cloud also wanders into the screen; the measured radius counts that hidden axis too.'} The cloud runs on a visual D (real diffusion at this scale
                 would take minutes to watch); the shape of everything it does is
                 physical.
               </>
@@ -519,7 +556,9 @@ function ModuleHeader() {
       <p className="max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">
         A dose arrives all at once — a capsule, a patch, a depot under the skin — and
         the molecules wander outward from it: concentration changing in time, which is
-        what diffusion looks like before any boundary conditions pin it down. Watch the width grow as √t and the peak fall to match, then take the
+        what diffusion looks like before any boundary conditions pin it down. Release it
+        across a plane, along a line, or at a point; watch the width grow as √t and the
+        peak fall to match, faster for every axis it can spread into, then take the
         diffusion clock t = L²/2D out into the world: it explains why cells are small,
         why you stir your tea, and why perfume needs a draft.
       </p>
