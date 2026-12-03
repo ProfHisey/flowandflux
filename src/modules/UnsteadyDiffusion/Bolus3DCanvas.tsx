@@ -202,10 +202,10 @@ export function Bolus3DCanvas({
     pt.chip(
       geom === 'plane' ? [sigma, B + 14, 0] : geom === 'line' ? [sigma + 18, B * 0.6, 0] : [0, sigma + 16, 0],
       geom === 'plane'
-        ? 'amber frames: x = ±√(2Dt) — one axis'
+        ? 'amber frames: x = ±√(2Dt), one axis'
         : geom === 'line'
-          ? 'amber cylinder: σ = √(4Dt) — two axes, around the track'
-          : 'amber sphere: σ = √(6Dt) — three axes',
+          ? 'amber cylinder: σ = √(4Dt) around the track, two axes'
+          : 'amber sphere: σ = √(6Dt), three axes',
       dark,
     );
     // Walls: judged per axis, sqrt(2Dt), against the same 0.635 B for all.
@@ -214,9 +214,9 @@ export function Bolus3DCanvas({
     pt.hint(
       dark,
       cargo === 'heat'
-        ? `t = ${t.toFixed(1)} s · the molecules never move — glow painted from the ${geom} solution`
+        ? `t = ${t.toFixed(1)} s · the molecules never move · glow painted from the ${geom} solution`
         : walls
-          ? `t = ${t.toFixed(1)} s · the cloud is feeling the walls — the open-medium σ no longer applies`
+          ? `t = ${t.toFixed(1)} s · the cloud is feeling the walls, so the open-medium σ no longer applies`
           : `t = ${t.toFixed(1)} s (visual clock) · a ${geom} release spreads as ${shape}`,
     );
   }, { running, redrawKey });

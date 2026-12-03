@@ -335,7 +335,7 @@ export function UnsteadyCanvas({
           ? 'a sheet of energy is deposited here at t = 0'
           : mode === 'line'
             ? 'a heated wire, running into the screen, pulses here at t = 0'
-            : 'a hot spot is deposited here at t = 0 — this is a slice through it',
+            : 'a hot spot is deposited here at t = 0 (this is a slice through it)',
         xc,
         y0 - 10,
       );
@@ -343,10 +343,10 @@ export function UnsteadyCanvas({
       ctx.fillStyle = dark ? '#64748b' : '#94a3b8';
       ctx.fillText(
         mode === 'plane'
-          ? 'the molecules never move — the energy hops the bonds'
+          ? 'the molecules never move; the energy hops the bonds'
           : mode === 'line'
-            ? 'the molecules never move — amber ring: rms distance from the wire, √(4Dt)'
-            : 'energy also escapes in front and behind — amber ring: 3D rms radius √(6Dt)',
+            ? 'the molecules never move · amber ring: rms distance from the wire, √(4Dt)'
+            : 'energy also escapes in front and behind · amber ring: 3D rms radius √(6Dt)',
         x0,
         y1 + 20,
       );
@@ -540,8 +540,8 @@ export function UnsteadyCanvas({
       mode === 'plane'
         ? 'capsule releases here at t = 0'
         : mode === 'line'
-          ? 'needle track runs straight into the screen — this is its cross-section'
-          : 'depot releases at a point — this is a thin slice through it',
+          ? 'needle track runs straight into the screen; this is its cross-section'
+          : 'depot releases at a point, and this is a thin slice through it',
       xc,
       y0 - 10,
     );
@@ -552,7 +552,7 @@ export function UnsteadyCanvas({
       ctx.textAlign = 'left';
       ctx.fillText(
         mode === 'line'
-          ? 'amber ring: rms distance from the track, √(4Dt) — exact, two axes'
+          ? 'amber ring: rms distance from the track, √(4Dt), exact on two axes'
           : 'faded = out of the slice · amber ring: 3D rms radius √(6Dt)',
         x0,
         y1 + 20,
