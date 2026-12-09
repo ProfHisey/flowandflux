@@ -1,11 +1,10 @@
 import { useRef, useState } from 'react';
 import { useCanvas } from '../../hooks/useCanvas';
 import {
-  boxK1, expectedRate, filmProfile, fullCount, reactStep, seedSteady, substeps,
-  slabProfile, SKIN, statsTag, thiele, timeLapse, visualDa,
-  type ReactionBox, type ReactionSite, type Walker,
+  bulkProfileFn, expectedRate, filmProfile, fullRate, makeField, reactStep, seedSteady, substeps,
+  SKIN, statsTag, thiele, timeLapse, visualBeta, visualDa, zeroFront,
+  type DensityField, type RateLaw, type ReactionBox, type ReactionSite, type Walker,
 } from '../../lib/damkohler';
-import { sci } from '../../lib/format';
 import { applyZoom, gauss, rampColor, useWheelZoom } from '../FicksLaw/FickCanvas';
 
 /**
@@ -61,15 +60,22 @@ const HIST_BINS = 26;
 
 export function DamkohlerCanvas({
   site,
+  law = 'first',
   Da,
+  beta = 0,
   L,
   running,
   dark,
   onStats,
 }: {
   site: ReactionSite;
-  /** Physical Da (the canvas pins its own copy to DA_VIS). */
+  /** Bulk rate law (ignored at a surface). */
+  law?: RateLaw;
+  /** Physical Da: the law's own parameter, Da (first), Da0 (zero) or Da1
+   *  (MM). The canvas pins its own copy to DA_VIS. */
   Da: number;
+  /** C_s/Km, for Michaelis-Menten (pinned by visualBeta). */
+  beta?: number;
   /** Physical thickness, cm: sets the drawn width (log-mapped). */
   L: number;
   running: boolean;
@@ -85,11 +91,18 @@ export function DamkohlerCanvas({
    *  Fick counter's does. */
   const countRef = useRef({ rx: 0, t: 0 });
   const emitRef = useRef(0);
+  /** Set at each reseed: the profile (one MM solve), the local-density field
+   *  the zero-order and MM reactions read, and the expected rate. */
+  const profRef = useRef<(xi: number) => number>(() => 1);
+  const fieldRef = useRef<DensityField | undefined>(undefined);
+  const rateRef = useRef(0);
   const zoomRef = useRef(1);
   const [zoomTick, setZoomTick] = useState(0);
 
   const DaV = visualDa(site, Da);
-  const redrawKey = `${site}|${DaV}|${L}|${dark}|${zoomTick}`;
+  const bulkLaw: RateLaw = site === 'bulk' ? law : 'first';
+  const betaV = bulkLaw === 'mm' ? visualBeta(beta) : 0;
+  const redrawKey = `${site}|${bulkLaw}|${DaV}|${betaV}|${L}|${dark}|${zoomTick}`;
 
   const canvasRef = useCanvas((ctx, frame) => {
     const { width: W, height: H } = frame;
@@ -106,25 +119,30 @@ export function DamkohlerCanvas({
     const y1 = H - pad - 36;
     if (x1 - x0 < 40 || y1 - y0 < 40) return;
     const box: ReactionBox = {
-      site, D: VIS_D, Da: DaV, x0, x1, y0, y1, z0: 0, z1: 0, bath: BATH, density: DENSITY,
+      site, law: bulkLaw, beta: betaV, D: VIS_D, Da: DaV,
+      x0, x1, y0, y1, z0: 0, z1: 0, bath: BATH, density: DENSITY,
     };
     const Lpx = x1 - x0;
     const phi = thiele(DaV);
-    const prof = (xi: number) => (site === 'bulk' ? slabProfile(phi, xi) : filmProfile(DaV, xi));
 
     // A new setting (or a resize) starts on its own steady state at once.
-    const key = `${site}|${DaV}|${Math.round(x0)}|${Math.round(x1)}|${Math.round(y0)}|${Math.round(y1)}`;
+    const key = `${site}|${bulkLaw}|${DaV}|${betaV}|${Math.round(x0)}|${Math.round(x1)}|${Math.round(y0)}|${Math.round(y1)}`;
     if (key !== keyRef.current) {
       keyRef.current = key;
-      walkersRef.current = seedSteady(box, Math.random);
+      profRef.current = site === 'bulk' ? bulkProfileFn(box) : (xi: number) => filmProfile(DaV, xi);
+      fieldRef.current = bulkLaw === 'zero' || bulkLaw === 'mm' ? makeField(box, profRef.current) : undefined;
+      rateRef.current = expectedRate(box);
+      walkersRef.current = seedSteady(box, Math.random, profRef.current);
       marksRef.current = [];
       flashesRef.current = [];
-      histRef.current = new Float64Array(HIST_BINS).map((_, b) => prof((b + 0.5) / HIST_BINS));
+      histRef.current = new Float64Array(HIST_BINS).map((_, b) => profRef.current((b + 0.5) / HIST_BINS));
       countRef.current = { rx: 0, t: 0 };
     }
 
+    const prof = profRef.current;
+
     // ---- simulate
-    const rate = expectedRate(box);
+    const rate = rateRef.current;
     const laps = timeLapse(rate);
     if (running && frame.dt > 0) {
       const nBase = Math.max(1, Math.ceil(frame.dt / (1 / 60)));
@@ -133,7 +151,7 @@ export function DamkohlerCanvas({
       const c = countRef.current;
       for (let lap = 0; lap < laps; lap++) {
         for (let i = 0; i < nBase * sub; i++) {
-          const r = reactStep(walkersRef.current, box, h0 / sub, Math.random, gauss);
+          const r = reactStep(walkersRef.current, box, h0 / sub, Math.random, gauss, fieldRef.current);
           walkersRef.current = r.walkers;
           c.rx += r.reacted.length;
           for (const q of r.reacted) {
@@ -161,9 +179,9 @@ export function DamkohlerCanvas({
         emitRef.current = 0;
         const rx = c.rx / c.t;
         const measured = site === 'bulk'
-          ? rx / (boxK1(box) * fullCount(box))
+          ? rx / fullRate(box)
           : rx / ((VIS_D * DENSITY * (y1 - y0)) / Lpx);
-        onStats({ measured, rxRate: rx, predicted: rate, elapsed: c.t, events: c.rx, tag: statsTag(site, DaV, L) });
+        onStats({ measured, rxRate: rx, predicted: rate, elapsed: c.t, events: c.rx, tag: statsTag(site, DaV, L, bulkLaw, betaV) });
       }
     }
 
@@ -234,9 +252,46 @@ export function DamkohlerCanvas({
       ctx.fillRect(x0 + (b + 0.5) * bw - 2.2, yOf(histRef.current[b]) - 2.2, 4.4, 4.4);
     }
 
-    // The penetration depth, where it lies inside the slab.
     ctx.font = '500 11px ui-sans-serif, system-ui, sans-serif';
-    if (site === 'bulk' && phi > 1.05) {
+    // Zero order: past Da0 = 2 the reactant runs out at x*, and beyond it is
+    // a dead zone where nothing can react because nothing arrives.
+    if (site === 'bulk' && bulkLaw === 'zero' && zeroFront(DaV) < 0.995) {
+      const xs = x0 + zeroFront(DaV) * Lpx;
+      stripes(ctx, xs, y0, x1 - xs, y1 - y0, dark ? 'rgba(148,163,184,0.22)' : 'rgba(100,116,139,0.25)');
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(xs, y0);
+      ctx.lineTo(xs, y1);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = ink;
+      ctx.textAlign = 'left';
+      ctx.fillText('x* : the reactant runs out', xs + 4, y0 + 14);
+      if (x1 - xs > 90) {
+        ctx.textAlign = 'center';
+        ctx.fillText('dead zone, C = 0', (xs + x1) / 2, (y0 + y1) / 2);
+      }
+    }
+    // MM: where the enzyme is half saturated. Above the line it runs close to
+    // flat out (zero order); below it the rate falls with C (first order).
+    if (site === 'bulk' && bulkLaw === 'mm' && 1 / betaV < 1.05) {
+      const yk = yOf(1 / betaV);
+      ctx.strokeStyle = dark ? '#a5b4fc' : '#4f46e5';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x0, yk);
+      ctx.lineTo(x1, yk);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = dark ? '#a5b4fc' : '#4f46e5';
+      ctx.textAlign = 'right';
+      ctx.fillText('C = K_m', x1 - 4, yk - 4);
+    }
+    // First order: the penetration depth, where it lies inside the slab.
+    if (site === 'bulk' && bulkLaw === 'first' && phi > 1.05) {
       const xd = x0 + Lpx / phi;
       ctx.strokeStyle = ink;
       ctx.lineWidth = 1;
@@ -263,9 +318,9 @@ export function DamkohlerCanvas({
     const legendShort = 'amber: analytic · squares: measured · red: reactions';
     ctx.fillText(ctx.measureText(legend).width < W - 2 * pad ? legend : legendShort, pad, H - pad - 2);
     ctx.textAlign = 'right';
-    const pinned = DaV !== Da;
+    const pinned = DaV !== Da || (bulkLaw === 'mm' && betaV !== beta);
     const note = [
-      pinned ? `visual Da pinned at ${fmt(DaV)} (Da = ${fmt(Da)})` : 'visual Da = physical Da',
+      pinned ? 'visual Da or C_s/K_m pinned (the readouts are physical)' : 'visual Da = physical Da',
       laps > 1 ? `time-lapse ×${laps}` : '',
     ].filter(Boolean).join(' · ');
     ctx.fillText(note, W - pad, H - pad - 16);
@@ -303,8 +358,4 @@ function stripes(ctx: CanvasRenderingContext2D, x: number, y: number, w: number,
   ctx.restore();
 }
 
-function fmt(v: number): string {
-  if (v >= 1e4 || (v > 0 && v < 1e-2)) return sci(v);
-  return String(Number(v.toPrecision(3)));
-}
 

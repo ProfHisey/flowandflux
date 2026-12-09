@@ -2,46 +2,79 @@ import { useMemo } from 'react';
 import {
   CartesianGrid, Line, LineChart, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
-import { effectiveness, filmShare, thiele, wallValue, type ReactionSite } from '../../lib/damkohler';
+import {
+  effectiveness, filmShare, solveMM, thiele, wallValue, zeroEffectiveness,
+  type RateLaw, type ReactionSite,
+} from '../../lib/damkohler';
 import { sci, tick } from '../../lib/format';
 
 /**
- * Bulk: the effectiveness factor across five decades of Da, with its two
- * asymptotes (eta = 1, the whole slab working, and eta = 1/sqrt(Da), only the
- * outer delta working). Surface: the wall value 1/(1 + Da) and the film's
- * share of the drop, which cross at Da = 1. The current setting is a vertical
- * line; the value counted from the walkers is a dot on it.
+ * Bulk: the effectiveness factor across five decades of the headline Da
+ * (t_diff/t_rxn), for the chosen rate law.
+ *  - First order, with its two asymptotes: eta = 1 (the whole slab working)
+ *    and eta = 1/sqrt(Da) (only the outer delta working).
+ *  - Zero order, eta = 1 up to Da0 = 2, then sqrt(2/Da0) once a dead zone
+ *    forms; first order dashed beside it for comparison.
+ *  - Michaelis-Menten at the current C_s/Km, between its two limits (first
+ *    order for C_s << Km, zero order for C_s >> Km), both dashed.
+ * Surface: the wall value 1/(1 + Da) and the film's share of the drop, which
+ * cross at Da = 1. The current setting is a vertical line and a dot; the
+ * value counted from the walkers is a ring on it.
  */
 export function DamkohlerChart({
-  site, Da, measured, dark,
+  site, law = 'first', Da, beta = 0, etaNow, measured, dark,
 }: {
   site: ReactionSite;
+  law?: RateLaw;
+  /** The headline Da, t_diff/t_rxn. */
   Da: number;
+  /** C_s/Km (MM only). */
+  beta?: number;
+  /** The physical eta (bulk) at this setting, for the dot. */
+  etaNow?: number;
   /** Counted from the animation: eta (bulk) or the film share (surface). */
   measured?: number;
   dark: boolean;
 }) {
+  const betaKey = Number(beta.toPrecision(3));
   const data = useMemo(() => {
-    const out: { Da: number; a: number; b: number; c?: number }[] = [];
-    for (let i = 0; i <= 100; i++) {
-      const d = 10 ** (-2 + (5 * i) / 100);
-      if (site === 'bulk') {
-        const e = effectiveness(thiele(d));
-        out.push({ Da: d, a: e, b: Math.min(1, 1 / Math.sqrt(d)), c: 1 });
-      } else {
-        out.push({ Da: d, a: wallValue(d), b: filmShare(d) });
-      }
+    const out: { Da: number; a: number; b?: number; c?: number }[] = [];
+    const n = law === 'mm' ? 60 : 100;
+    for (let i = 0; i <= n; i++) {
+      const d = 10 ** (-2 + (5 * i) / n);
+      const first = effectiveness(thiele(d));
+      if (site === 'surface') out.push({ Da: d, a: wallValue(d), b: filmShare(d) });
+      else if (law === 'zero') out.push({ Da: d, a: zeroEffectiveness(d), b: first });
+      else if (law === 'mm') out.push({ Da: d, a: solveMM(d * (1 + betaKey), betaKey, 400).eta, b: first, c: zeroEffectiveness(d) });
+      else out.push({ Da: d, a: first, b: Math.min(1, 1 / Math.sqrt(d)), c: 1 });
     }
     return out;
-  }, [site]);
+  }, [site, law, betaKey]);
 
   const grid = dark ? '#1e293b' : '#e2e8f0';
   const axis = dark ? '#64748b' : '#94a3b8';
+  const rose = dark ? '#fb7185' : '#e11d48';
   const xNow = Math.min(1e3, Math.max(1e-2, Da));
-  const yNow = site === 'bulk' ? effectiveness(thiele(Da)) : wallValue(Da);
+  const yNow = site === 'bulk' ? (etaNow ?? effectiveness(thiele(Da))) : wallValue(Da);
   const meas = measured !== undefined && Number.isFinite(measured)
-    ? Math.min(1, Math.max(site === 'bulk' ? 0.01 : 0, measured))
+    ? Math.min(1, Math.max(site === 'bulk' ? 0.02 : 0, measured))
     : undefined;
+
+  const names: Record<string, string> = site === 'surface'
+    ? { a: 'C(L)/C₀ at the wall', b: 'share across the film' }
+    : law === 'zero'
+      ? { a: 'η, zero order', b: 'η, first order at the same Da' }
+      : law === 'mm'
+        ? { a: 'η, Michaelis–Menten', b: 'η, first order (C_s ≪ K_m)', c: 'η, zero order (C_s ≫ K_m)' }
+        : { a: 'η', b: 'η = 1/√Da (thick)', c: 'η = 1 (thin)' };
+
+  const caption = site === 'surface'
+    ? 'Blue: the wall concentration, 1/(1 + Da). Red: the share of the drop spent crossing the film, Da/(1 + Da), which is also the rate as a share of the diffusion-limited DC₀/L. They cross at Da = 1. The ring is that share, counted from the walkers.'
+    : law === 'zero'
+      ? 'Blue: zero order. The whole slab works until Da₀ = 2, where the reactant first fails to reach the sealed face; past it η = √(2/Da₀), the fraction still reacting. Dashed: first order at the same Da, for comparison. The ring is η counted from the walkers.'
+      : law === 'mm'
+        ? 'Blue: Michaelis–Menten at the current C_s/K_m. Dashed: its two limits, first order (C_s ≪ K_m) and zero order (C_s ≫ K_m). Raise C_s and the curve moves from one to the other. The ring is η counted from the walkers.'
+        : 'Dashed: η = 1 when the whole slab reacts at the surface value, and η = 1/√Da = δ/L when only the outer δ does. The ring is η counted from the walkers.';
 
   return (
     <div>
@@ -50,7 +83,7 @@ export function DamkohlerChart({
           {site === 'bulk' ? 'How much of the slab is working' : 'Where the drop is spent'}
         </h3>
         <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-          {site === 'bulk' ? 'η(Da), log–log' : 'C(L)/C₀ and the film share, against Da'}
+          {site === 'bulk' ? 'η against Da = t_diff/t_rxn, log–log' : 'C(L)/C₀ and the film share, against Da'}
         </span>
       </div>
       <ResponsiveContainer width="100%" height={210}>
@@ -79,22 +112,20 @@ export function DamkohlerChart({
               border: `1px solid ${dark ? '#1e293b' : '#e2e8f0'}`,
               borderRadius: 8, fontSize: 12, color: dark ? '#e2e8f0' : '#0f172a',
             }}
-            formatter={((v: unknown, name: unknown) => [
-              sci(Number(v)),
-              site === 'bulk'
-                ? name === 'a' ? 'η' : name === 'b' ? 'η = 1/√Da (thick)' : 'η = 1 (thin)'
-                : name === 'a' ? 'C(L)/C₀ at the wall' : 'share across the film',
-            ]) as never}
+            formatter={((v: unknown, name: unknown) => [sci(Number(v)), names[String(name)] ?? String(name)]) as never}
             labelFormatter={((v: unknown) => `Da = ${sci(Number(v))}`) as never}
           />
-          {site === 'bulk' && (
-            <>
-              <Line type="monotone" dataKey="b" stroke={axis} strokeDasharray="5 4" strokeWidth={1.3} dot={false} isAnimationActive={false} />
-              <Line type="monotone" dataKey="c" stroke={axis} strokeDasharray="5 4" strokeWidth={1.3} dot={false} isAnimationActive={false} />
-            </>
-          )}
           {site === 'surface' && (
-            <Line type="monotone" dataKey="b" stroke={dark ? '#fb7185' : '#e11d48'} strokeWidth={1.8} dot={false} isAnimationActive={false} />
+            <Line type="monotone" dataKey="b" stroke={rose} strokeWidth={1.8} dot={false} isAnimationActive={false} />
+          )}
+          {site === 'bulk' && (
+            <Line type="monotone" dataKey="b" stroke={axis} strokeDasharray="5 4" strokeWidth={1.3} dot={false} isAnimationActive={false} />
+          )}
+          {site === 'bulk' && law !== 'zero' && (
+            <Line type="monotone" dataKey="c" stroke={axis} strokeDasharray={law === 'mm' ? '2 3' : '5 4'} strokeWidth={1.3} dot={false} isAnimationActive={false} />
+          )}
+          {site === 'bulk' && law === 'zero' && (
+            <ReferenceLine x={2} stroke={axis} strokeDasharray="2 3" label={{ value: 'dead zone forms', position: 'top', fontSize: 10, fill: axis }} />
           )}
           <Line type="monotone" dataKey="a" stroke="#0ea5e9" strokeWidth={2.4} dot={false} isAnimationActive={false} />
           <ReferenceLine x={xNow} stroke={dark ? '#38bdf8' : '#0284c7'} strokeDasharray="4 3" />
@@ -104,11 +135,7 @@ export function DamkohlerChart({
           )}
         </LineChart>
       </ResponsiveContainer>
-      <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-        {site === 'bulk'
-          ? 'Dashed: η = 1 when the whole slab reacts at the surface value, and η = 1/√Da = δ/L when only the outer δ does. The ring is η counted from the walkers.'
-          : 'Blue: the wall concentration, 1/(1 + Da). Red: the share of the drop spent crossing the film, Da/(1 + Da), which is also the rate as a share of the diffusion-limited DC₀/L. They cross at Da = 1. The ring is that share, counted from the walkers.'}
-      </p>
+      <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">{caption}</p>
     </div>
   );
 }

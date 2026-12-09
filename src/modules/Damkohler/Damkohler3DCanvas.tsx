@@ -1,8 +1,9 @@
 import { useRef } from 'react';
 import { useCanvas } from '../../hooks/useCanvas';
 import {
-  expectedRate, filmProfile, reactStep, seedSteady, substeps, slabProfile, SKIN, thiele,
-  timeLapse, visualDa, type ReactionBox, type ReactionSite, type Walker,
+  bulkProfileFn, expectedRate, filmProfile, makeField, reactStep, seedSteady, substeps, SKIN,
+  timeLapse, visualBeta, visualDa, zeroFront,
+  type DensityField, type RateLaw, type ReactionBox, type ReactionSite, type Walker,
 } from '../../lib/damkohler';
 import { gauss, rampColor } from '../FicksLaw/FickCanvas';
 import {
@@ -22,13 +23,18 @@ const MAX_MARKS = 260;
 
 export function Damkohler3DCanvas({
   site,
+  law = 'first',
   Da,
+  beta = 0,
   running,
   dark,
   cam: camProp,
 }: {
   site: ReactionSite;
+  law?: RateLaw;
+  /** The law's own parameter: Da (first), Da0 (zero) or Da1 (MM). */
   Da: number;
+  beta?: number;
   running: boolean;
   dark: boolean;
   cam?: OrbitCam;
@@ -36,11 +42,16 @@ export function Damkohler3DCanvas({
   const walkersRef = useRef<Walker[]>([]);
   const marksRef = useRef<Walker[]>([]);
   const keyRef = useRef('');
+  const profRef = useRef<(xi: number) => number>(() => 1);
+  const fieldRef = useRef<DensityField | undefined>(undefined);
+  const rateRef = useRef(0);
   const internalCam = useOrbitCam(0.55, -0.32);
   const cam = camProp ?? internalCam;
 
   const DaV = visualDa(site, Da);
-  const redrawKey = `${site}|${DaV}|${dark}|${cam.camTick}`;
+  const bulkLaw: RateLaw = site === 'bulk' ? law : 'first';
+  const betaV = bulkLaw === 'mm' ? visualBeta(beta) : 0;
+  const redrawKey = `${site}|${bulkLaw}|${DaV}|${betaV}|${dark}|${cam.camTick}`;
 
   const canvasRef = useCanvas((ctx, frame) => {
     const { width: W, height: H } = frame;
@@ -55,28 +66,29 @@ export function Damkohler3DCanvas({
     // Walker density scaled so the block holds ~900 at the bath value.
     const density = 900 / (BW * BH * BD);
     const box: ReactionBox = {
-      site, D: VIS_D, Da: DaV,
+      site, law: bulkLaw, beta: betaV, D: VIS_D, Da: DaV,
       x0: -half, x1: half, y0: -BH / 2, y1: BH / 2, z0: -BD / 2, z1: BD / 2,
       bath, density,
     };
-    const phi = thiele(DaV);
-    const prof = (xi: number) => (site === 'bulk' ? slabProfile(phi, xi) : filmProfile(DaV, xi));
-
-    const key = `${site}|${DaV}|${Math.round(BW)}`;
+    const key = `${site}|${bulkLaw}|${DaV}|${betaV}|${Math.round(BW)}`;
     if (key !== keyRef.current) {
       keyRef.current = key;
-      walkersRef.current = seedSteady(box, Math.random);
+      profRef.current = site === 'bulk' ? bulkProfileFn(box) : (xi: number) => filmProfile(DaV, xi);
+      fieldRef.current = bulkLaw === 'zero' || bulkLaw === 'mm' ? makeField(box, profRef.current) : undefined;
+      rateRef.current = expectedRate(box);
+      walkersRef.current = seedSteady(box, Math.random, profRef.current);
       marksRef.current = [];
     }
+    const prof = profRef.current;
 
     if (running && frame.dt > 0) {
-      const laps = timeLapse(expectedRate(box));
+      const laps = timeLapse(rateRef.current);
       const nBase = Math.max(1, Math.ceil(frame.dt / (1 / 60)));
       const h0 = frame.dt / nBase;
       const sub = substeps(box, h0);
       for (let lap = 0; lap < laps; lap++) {
         for (let i = 0; i < nBase * sub; i++) {
-          const r = reactStep(walkersRef.current, box, h0 / sub, Math.random, gauss);
+          const r = reactStep(walkersRef.current, box, h0 / sub, Math.random, gauss, fieldRef.current);
           walkersRef.current = r.walkers;
           for (const q of r.reacted) marksRef.current.push({ ...q });
         }
@@ -112,6 +124,14 @@ export function Damkohler3DCanvas({
     for (const q of walkersRef.current) {
       if (q.x < -half) continue;
       pt.dot([q.x, q.y, q.z], fit, dark ? '226,232,240' : '15,23,42', 0.9, 0.8);
+    }
+    if (site === 'bulk' && bulkLaw === 'zero' && zeroFront(DaV) < 0.995) {
+      // The front where the reactant runs out; the dead zone lies beyond it.
+      const xs = -half + zeroFront(DaV) * BW;
+      const col = dark ? 'rgba(203,213,225,0.7)' : 'rgba(71,85,105,0.7)';
+      pt.seg([xs, -BH / 2, -BD / 2], [xs, BH / 2, -BD / 2], col, 1.2);
+      pt.seg([xs, BH / 2, -BD / 2], [xs, BH / 2, BD / 2], col, 1.2);
+      pt.seg([xs, -BH / 2, -BD / 2], [xs, -BH / 2, BD / 2], col, 1.2);
     }
     if (site === 'surface') {
       // Mark the reactive skin's inner edge.

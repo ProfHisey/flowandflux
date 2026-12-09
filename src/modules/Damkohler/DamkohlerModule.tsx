@@ -8,62 +8,108 @@ import { Segmented } from '../../components/ui/Segmented';
 import { EquationCard } from '../../components/ui/EquationCard';
 
 import {
-  damkohlerBulk, damkohlerSurface, effectiveness, filmShare, penetrationDepth, sealedFace,
-  slabFluxPerCs, statsTag, surfaceFluxPerC0, thiele, visualDa, wallValue, type ReactionSite,
+  damkohlerBulk, damkohlerMM, damkohlerSurface, damkohlerZero, effectiveness, filmShare,
+  penetrationDepth, sealedFace, slabFluxPerCs, solveMM, statsTag, surfaceFluxPerC0, thiele,
+  visualBeta, visualDa, wallValue, zeroEffectiveness, zeroFront, zeroSealedFace,
+  type RateLaw, type ReactionSite,
 } from '../../lib/damkohler';
 import { lengthCm, sci, timeS } from '../../lib/format';
 import { DamkohlerCanvas, type DaStats } from './DamkohlerCanvas';
 import { Damkohler3DCanvas } from './Damkohler3DCanvas';
 import { DamkohlerChart } from './DamkohlerChart';
-import { DA_PRESETS, DEFAULT_BULK, DEFAULT_SURFACE, type DaParams } from './presets';
+import {
+  DA_PRESETS, DEFAULT_BULK, DEFAULT_MM, DEFAULT_SURFACE, DEFAULT_ZERO, type DaParams,
+} from './presets';
 
 // The authored discussion questions (socratic.ts) are not rendered yet, by
 // house policy: the content is kept, the panel is on hold.
 
+/** The preset these settings came from, if they still match one exactly. */
+function matchPreset(site: ReactionSite, law: RateLaw, q: DaParams): string {
+  const hit = DA_PRESETS.find((pr) => pr.site === site
+    && (site === 'surface' || (pr.law ?? 'first') === law)
+    && pr.params.D === q.D && pr.params.k === q.k && pr.params.L === q.L
+    && pr.params.Cs === q.Cs && pr.params.Km === q.Km);
+  return hit ? hit.id : '';
+}
+
 export function DamkohlerModule({ dark }: { dark: boolean }) {
   const [site, setSite] = useState<ReactionSite>('bulk');
-  const [bulk, setBulk] = useState<DaParams>(DEFAULT_BULK);
+  const [law, setLaw] = useState<RateLaw>('first');
+  const [first, setFirst] = useState<DaParams>(DEFAULT_BULK);
+  const [zero, setZero] = useState<DaParams>(DEFAULT_ZERO);
+  const [mm, setMM] = useState<DaParams>(DEFAULT_MM);
   const [surf, setSurf] = useState<DaParams>(DEFAULT_SURFACE);
   const [presetId, setPresetId] = useState('matched');
   const [running, setRunning] = useState(true);
   const [dim, setDim] = useState<'2d' | '3d'>('2d');
   const [statsRaw, setStats] = useState<DaStats | null>(null);
 
-  const p = site === 'bulk' ? bulk : surf;
+  // The surface tab is first order only; the bulk tab carries the rate law.
+  const bulkLaw: RateLaw = site === 'bulk' ? law : 'first';
+  const p = site === 'surface' ? surf : law === 'zero' ? zero : law === 'mm' ? mm : first;
+  const setFor = site === 'surface' ? setSurf : law === 'zero' ? setZero : law === 'mm' ? setMM : setFirst;
   const setP = (key: keyof DaParams, v: number) => {
-    (site === 'bulk' ? setBulk : setSurf)((q) => ({ ...q, [key]: v }));
+    setFor((q) => ({ ...q, [key]: v }));
     setPresetId('');
   };
 
   const d = useMemo(() => {
-    if (site === 'bulk') {
-      const Da = damkohlerBulk(p.k, p.L, p.D);
-      const phi = thiele(Da);
+    const tDiff = (p.L * p.L) / p.D;
+    if (site === 'surface') {
+      const Da = damkohlerSurface(p.k, p.L, p.D);
       return {
-        Da, phi,
-        tDiff: (p.L * p.L) / p.D,
-        tRxn: 1 / p.k,
-        delta: penetrationDepth(p.D, p.k),
-        eta: effectiveness(phi),
-        sealed: sealedFace(phi),
-        flux: slabFluxPerCs(p.k, p.D, p.L),
+        Da, lawDa: Da, beta: 0, tDiff,
+        tRxn: p.L / p.k,
+        wall: wallValue(Da),
+        share: filmShare(Da),
+        flux: surfaceFluxPerC0(p.k, p.L, p.D),
       };
     }
-    const Da = damkohlerSurface(p.k, p.L, p.D);
+    if (bulkLaw === 'zero') {
+      const Cs = p.Cs ?? 1;
+      const Da = damkohlerZero(p.k, p.L, p.D, Cs);
+      const eta = zeroEffectiveness(Da);
+      return {
+        Da, lawDa: Da, beta: 0, tDiff,
+        tRxn: Cs / p.k,
+        // Where the reactant would run out, whether or not the slab is that thick.
+        front: Math.sqrt((2 * p.D * Cs) / p.k),
+        dead: (1 - zeroFront(Da)) * p.L,
+        eta,
+        sealed: zeroSealedFace(Da),
+        flux: eta * p.k * p.L,
+      };
+    }
+    if (bulkLaw === 'mm') {
+      const Cs = p.Cs ?? 1, Km = p.Km ?? 1;
+      const g = damkohlerMM(p.k, Km, Cs, p.L, p.D);
+      const sol = solveMM(g.Da1, g.beta);
+      return {
+        Da: g.Da, lawDa: g.Da1, beta: g.beta, tDiff,
+        tRxn: (Km + Cs) / p.k,
+        eta: sol.eta,
+        sealed: sol.sealed,
+        flux: (sol.eta * p.k * Cs * p.L) / (Km + Cs),
+      };
+    }
+    const Da = damkohlerBulk(p.k, p.L, p.D);
+    const phi = thiele(Da);
     return {
-      Da, phi: thiele(Da),
-      tDiff: (p.L * p.L) / p.D,
-      tRxn: p.L / p.k,
-      wall: wallValue(Da),
-      share: filmShare(Da),
-      flux: surfaceFluxPerC0(p.k, p.L, p.D),
+      Da, lawDa: Da, beta: 0, tDiff, phi,
+      tRxn: 1 / p.k,
+      delta: penetrationDepth(p.D, p.k),
+      eta: effectiveness(phi),
+      sealed: sealedFace(phi),
+      flux: slabFluxPerCs(p.k, p.D, p.L),
     };
-  }, [site, p]);
+  }, [site, bulkLaw, p]);
 
   // A new setting starts fresh walkers, so counts are tagged with the setting
   // they came from and ignored once it changes.
-  const DaV = visualDa(site, d.Da);
-  const stats = statsRaw && statsRaw.tag === statsTag(site, DaV, p.L) ? statsRaw : null;
+  const DaV = visualDa(site, d.lawDa);
+  const betaV = bulkLaw === 'mm' ? visualBeta(d.beta) : 0;
+  const stats = statsRaw && statsRaw.tag === statsTag(site, DaV, p.L, bulkLaw, betaV) ? statsRaw : null;
 
   const verdict =
     d.Da > 10
@@ -78,8 +124,29 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
     !stats ? '…' : stats.events < MIN_EVENTS
       ? `counting (${stats.events} of ${MIN_EVENTS} reactions)`
       : `${show(stats.measured)} (over ${Math.round(stats.elapsed)} s)`;
-  const presets = DA_PRESETS.filter((q) => q.site === site);
+  const presets = DA_PRESETS.filter((q) => q.site === site && (site === 'surface' || (q.law ?? 'first') === law));
   const preset = DA_PRESETS.find((q) => q.id === presetId);
+  const fluxUnit = bulkLaw === 'first' || site === 'surface' ? 'cm/s' : 'µmol/(cm²·s)';
+
+  const daLabel = site === 'surface'
+    ? '\\mathrm{Da} = kL/D'
+    : bulkLaw === 'zero'
+      ? '\\mathrm{Da}_0 = k_0 L^2/(D C_s)'
+      : bulkLaw === 'mm'
+        ? '\\mathrm{Da} = V_{\\max} L^2/(D(K_m + C_s))'
+        : '\\mathrm{Da} = k_1 L^2/D';
+  const rxnLabel = site === 'surface'
+    ? 't_{\\mathrm{rxn}} = L/k'
+    : bulkLaw === 'zero'
+      ? 't_{\\mathrm{rxn}} = C_s/k_0'
+      : bulkLaw === 'mm'
+        ? 't_{\\mathrm{rxn}} = (K_m + C_s)/V_{\\max}'
+        : 't_{\\mathrm{rxn}} = 1/k_1';
+  const rxnHint = bulkLaw === 'zero'
+    ? 'the time to use up the surface value; Da₀ is the ratio of the two'
+    : bulkLaw === 'mm'
+      ? 'the reaction\'s clock at the surface value; Da is the ratio of the two'
+      : 'the reaction\'s clock; Da is the ratio of the two';
 
   return (
     <div className="space-y-5">
@@ -113,38 +180,65 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
               </div>
             }
           >
-            <div className="mb-3 w-full sm:w-80">
-              <Segmented<ReactionSite>
-                ariaLabel="Where the reaction happens"
-                value={site}
-                options={[
-                  { value: 'bulk', label: 'Reaction inside', title: 'A first-order reaction everywhere in the slab: Da = k₁L²/D' },
-                  { value: 'surface', label: 'At the surface', title: 'A first-order reaction at a wall, behind a stagnant film: Da = kL/D' },
-                ]}
-                onChange={(s) => {
-                  // Each tab keeps its own settings; the preset highlight follows them.
-                  const q = s === 'bulk' ? bulk : surf;
-                  const match = DA_PRESETS.find((pr) => pr.site === s
-                    && pr.params.D === q.D && pr.params.k === q.k && pr.params.L === q.L);
-                  setSite(s);
-                  setPresetId(match ? match.id : '');
-                }}
-              />
+            <div className="mb-3 flex flex-wrap gap-2">
+              <div className="w-full sm:w-80">
+                <Segmented<ReactionSite>
+                  ariaLabel="Where the reaction happens"
+                  value={site}
+                  options={[
+                    { value: 'bulk', label: 'Reaction inside', title: 'A reaction everywhere in the slab: first order, zero order or Michaelis–Menten' },
+                    { value: 'surface', label: 'At the surface', title: 'A first-order reaction at a wall, behind a stagnant film: Da = kL/D' },
+                  ]}
+                  onChange={(s) => {
+                    // Each tab keeps its own settings; the preset highlight follows them.
+                    const q = s === 'surface' ? surf : law === 'zero' ? zero : law === 'mm' ? mm : first;
+                    setSite(s);
+                    setPresetId(matchPreset(s, law, q));
+                  }}
+                />
+              </div>
+              {site === 'bulk' && (
+                <div className="w-full sm:w-[28rem]">
+                  <Segmented<RateLaw>
+                    ariaLabel="Rate law"
+                    value={law}
+                    options={[
+                      { value: 'first', label: 'First order', title: 'Rate = k₁C: Da = k₁L²/D' },
+                      { value: 'zero', label: 'Zero order', title: 'Rate = k₀ wherever there is any reactant: Da₀ = k₀L²/(DC_s)' },
+                      { value: 'mm', label: 'Michaelis–Menten', title: 'Rate = V_maxC/(K_m + C): first order when dilute, zero order when saturated' },
+                    ]}
+                    onChange={(l) => {
+                      const q = l === 'zero' ? zero : l === 'mm' ? mm : first;
+                      setLaw(l);
+                      setPresetId(matchPreset('bulk', l, q));
+                    }}
+                  />
+                </div>
+              )}
             </div>
             {dim === '2d' ? (
-              <DamkohlerCanvas site={site} Da={d.Da} L={p.L} running={running} dark={dark} onStats={setStats} />
+              <DamkohlerCanvas
+                site={site} law={bulkLaw} Da={d.lawDa} beta={d.beta} L={p.L}
+                running={running} dark={dark} onStats={setStats}
+              />
             ) : (
-              <Damkohler3DCanvas site={site} Da={d.Da} running={running} dark={dark} />
+              <Damkohler3DCanvas site={site} law={bulkLaw} Da={d.lawDa} beta={d.beta} running={running} dark={dark} />
             )}
             <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
               Each walker takes the same unbiased steps as in the diffusion modules and reacts
-              by chance alone, with a fixed probability per step. Nothing tells it the profile.
+              by chance alone. Nothing tells it the profile.{' '}
+              {bulkLaw === 'zero'
+                ? 'Under zero order a fixed amount reacts per unit volume, so the chance for each walker rises where walkers are scarce. Each one reads how crowded its neighborhood is from the walkers\' own running density, never from the formula. '
+                : bulkLaw === 'mm'
+                  ? 'Under Michaelis–Menten the enzyme saturates, so the chance for each walker falls where walkers are crowded. Each one reads how crowded its neighborhood is from the walkers\' own running density, never from the formula. '
+                  : 'The chance per step is fixed. '}
               Every reaction flashes where it happens and leaves a red mark, so the marks show
               where the body is doing its work. Speeds are cosmetic: the visual rate is chosen so
               the visual Da equals the physical one, pinned between 0.01 and 1000 (300 at a wall)
-              so the extremes stay watchable. When reactions are rare, both clocks run faster by
-              one shared factor, printed on the canvas, which leaves Da as it is. A new setting
-              starts the walkers on its own steady state.
+              {bulkLaw === 'mm' ? ', with C_s/K_m pinned between 0.01 and 100,' : ''} so the
+              extremes stay watchable. When reactions are rare, both clocks run faster by one
+              shared factor, printed on the canvas, which leaves Da as it is. A new setting starts
+              the walkers on its own steady state.
             </p>
           </Panel>
         </div>
@@ -152,29 +246,42 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
         <div className="order-3 space-y-5 lg:col-start-1 lg:row-start-2">
           <Panel title="Readouts" subtitle="Every value carries its units. Check them.">
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              <Stat
-                label={<InlineMath math={site === 'bulk' ? '\\mathrm{Da} = k_1 L^2/D' : '\\mathrm{Da} = kL/D'} />}
-                value={sci(d.Da)}
-                tone="accent"
-                hint={verdict}
-              />
+              <Stat label={<InlineMath math={daLabel} />} value={sci(d.Da)} tone="accent" hint={verdict} />
               <Stat
                 label={<InlineMath math="t_{\mathrm{diff}} = L^2/D" />}
                 value={timeS(d.tDiff)}
                 hint="diffusion's clock across the body"
               />
-              <Stat
-                label={<InlineMath math={site === 'bulk' ? 't_{\\mathrm{rxn}} = 1/k_1' : 't_{\\mathrm{rxn}} = L/k'} />}
-                value={timeS(d.tRxn)}
-                hint="the reaction's clock; Da is the ratio of the two"
-              />
+              <Stat label={<InlineMath math={rxnLabel} />} value={timeS(d.tRxn)} hint={rxnHint} />
               {site === 'bulk' ? (
                 <>
-                  <Stat
-                    label={<InlineMath math="\delta = \sqrt{D/k_1}" />}
-                    value={lengthCm(d.delta!)}
-                    hint={`how far the reactant gets · φ = L/δ = √Da = ${sci(d.phi)}`}
-                  />
+                  {bulkLaw === 'first' && (
+                    <Stat
+                      label={<InlineMath math="\delta = \sqrt{D/k_1}" />}
+                      value={lengthCm(d.delta!)}
+                      hint={`how far the reactant gets · φ = L/δ = √Da = ${sci(d.phi!)}`}
+                    />
+                  )}
+                  {bulkLaw === 'zero' && (
+                    <Stat
+                      label={<InlineMath math="x^* = \sqrt{2DC_s/k_0}" />}
+                      value={lengthCm(d.front!)}
+                      hint={d.Da <= 2
+                        ? 'where the reactant would run out: past the sealed face, so the whole slab is fed'
+                        : `where the reactant runs out. The last ${lengthCm(d.dead!)} is a dead zone, and x* does not depend on L`}
+                    />
+                  )}
+                  {bulkLaw === 'mm' && (
+                    <Stat
+                      label={<InlineMath math="\beta = C_s/K_m" />}
+                      value={sci(d.beta)}
+                      hint={d.beta < 0.1
+                        ? 'dilute: close to first order, with k₁ = V_max/K_m'
+                        : d.beta > 10
+                          ? 'saturated: close to zero order, with k₀ = V_max'
+                          : 'between the two limits: the enzyme is partly saturated'}
+                    />
+                  )}
                   <Stat
                     label={<InlineMath math="\eta" />}
                     value={d.eta!.toFixed(3)}
@@ -183,14 +290,18 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
                   />
                   <Stat
                     label={<InlineMath math="C(L)/C_s" />}
-                    value={d.sealed!.toFixed(3)}
-                    hint="at the sealed face"
+                    value={d.sealed! < 1e-3 ? sci(d.sealed!) : d.sealed!.toFixed(3)}
+                    hint={bulkLaw === 'zero' && d.Da > 2 ? 'at the sealed face, inside the dead zone' : 'at the sealed face'}
                   />
                   <Stat
-                    label={<InlineMath math="j(0)/C_s" />}
+                    label={<InlineMath math={bulkLaw === 'first' ? 'j(0)/C_s' : 'j(0)'} />}
                     value={sci(d.flux)}
-                    unit="cm/s"
-                    hint="what enters per unit area and surface value, ηk₁L"
+                    unit={fluxUnit}
+                    hint={bulkLaw === 'zero'
+                      ? 'what enters per unit area, ηk₀L'
+                      : bulkLaw === 'mm'
+                        ? 'what enters per unit area, η · V_maxC_s/(K_m + C_s) · L'
+                        : 'what enters per unit area and surface value, ηk₁L'}
                   />
                 </>
               ) : (
@@ -232,7 +343,10 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
           <Panel title={site === 'bulk' ? 'The effectiveness factor' : 'The surface value'}>
             <DamkohlerChart
               site={site}
+              law={bulkLaw}
               Da={d.Da}
+              beta={d.beta}
+              etaNow={d.eta}
               measured={stats && stats.events >= MIN_EVENTS ? stats.measured : undefined}
               dark={dark}
             />
@@ -254,19 +368,7 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
                 onChange={(v) => setP('D', v)}
                 hint="Easier diffusion lowers Da: the reactant gets further before it is used up."
               />
-              {site === 'bulk' ? (
-                <Slider
-                  label="Rate constant, k₁"
-                  unit="1/s"
-                  value={p.k}
-                  min={1e-6}
-                  max={10}
-                  log
-                  format={sci}
-                  onChange={(v) => setP('k', v)}
-                  hint="A first-order reaction everywhere inside: rate = k₁C per unit volume."
-                />
-              ) : (
+              {site === 'surface' && (
                 <Slider
                   label="Surface rate constant, k"
                   unit="cm/s"
@@ -279,6 +381,73 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
                   hint="A first-order reaction at the wall only: rate = kC(L) per unit area."
                 />
               )}
+              {site === 'bulk' && bulkLaw === 'first' && (
+                <Slider
+                  label="Rate constant, k₁"
+                  unit="1/s"
+                  value={p.k}
+                  min={1e-6}
+                  max={10}
+                  log
+                  format={sci}
+                  onChange={(v) => setP('k', v)}
+                  hint="A first-order reaction everywhere inside: rate = k₁C per unit volume."
+                />
+              )}
+              {site === 'bulk' && bulkLaw === 'zero' && (
+                <Slider
+                  label="Uptake rate, k₀"
+                  unit="mM/s"
+                  value={p.k}
+                  min={1e-5}
+                  max={10}
+                  log
+                  format={sci}
+                  onChange={(v) => setP('k', v)}
+                  hint="A fixed rate per unit volume wherever there is any reactant, and none where there is not."
+                />
+              )}
+              {site === 'bulk' && bulkLaw === 'mm' && (
+                <>
+                  <Slider
+                    label="Maximum rate, V_max"
+                    unit="mM/s"
+                    value={p.k}
+                    min={1e-5}
+                    max={10}
+                    log
+                    format={sci}
+                    onChange={(v) => setP('k', v)}
+                    hint="The rate per unit volume once the enzyme is saturated."
+                  />
+                  <Slider
+                    label="Michaelis constant, K_m"
+                    unit="mM"
+                    value={p.Km ?? 1}
+                    min={0.01}
+                    max={100}
+                    log
+                    format={sci}
+                    onChange={(v) => setP('Km', v)}
+                    hint="The concentration at which the enzyme runs at half of V_max."
+                  />
+                </>
+              )}
+              {site === 'bulk' && bulkLaw !== 'first' && (
+                <Slider
+                  label="Bath value, C_s"
+                  unit="mM"
+                  value={p.Cs ?? 1}
+                  min={0.01}
+                  max={1000}
+                  log
+                  format={sci}
+                  onChange={(v) => setP('Cs', v)}
+                  hint={bulkLaw === 'zero'
+                    ? 'The rate no longer scales with C, so C_s stays in Da₀: more in the bath pushes the front deeper.'
+                    : 'Against K_m, this sets how saturated the enzyme is at the surface.'}
+                />
+              )}
               <Slider
                 label={site === 'bulk' ? 'Slab thickness, L' : 'Film thickness, L'}
                 value={p.L}
@@ -287,7 +456,11 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
                 log
                 format={lengthCm}
                 onChange={(v) => setP('L', v)}
-                hint={site === 'bulk' ? 'Da grows as L²: thickness counts twice.' : 'Da grows as L: the film is a resistance, L/D.'}
+                hint={site === 'surface'
+                  ? 'Da grows as L: the film is a resistance, L/D.'
+                  : bulkLaw === 'zero'
+                    ? 'Da₀ grows as L², but the front x* stays put: a thicker slab adds only dead zone.'
+                    : 'Da grows as L²: thickness counts twice.'}
               />
             </div>
           </Panel>
@@ -302,7 +475,7 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
                     type="button"
                     aria-pressed={active}
                     onClick={() => {
-                      (site === 'bulk' ? setBulk : setSurf)(pr.params);
+                      setFor(pr.params);
                       setPresetId(pr.id);
                     }}
                     className={
@@ -343,12 +516,26 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
             latex={String.raw`\frac{C(x)}{C_s} = \frac{e^{-\phi x/L} + e^{-2\phi}\, e^{\phi x/L}}{1 + e^{-2\phi}}, \qquad \frac{C(L)}{C_s} = \frac{2\, e^{-\phi}}{1 + e^{-2\phi}}`}
             note="The same algebra as an insulated-tip fin, written with exponentials. A thick slab (φ ≫ 1) gives C ≈ C_s e^{−x/δ}; a thin one (φ ≪ 1) stays nearly flat, with C(L)/C_s ≈ 1 − φ²/2."
           />
+          <EquationCard
+            key={`zero-${bulkLaw === 'zero'}`}
+            title="Zero order: a front and a dead zone"
+            latex={String.raw`\frac{d^2\theta}{d\xi^2} = \mathrm{Da}_0, \qquad \mathrm{Da}_0 = \frac{k_0 L^2}{D C_s}, \qquad x^* = \sqrt{\frac{2 D C_s}{k_0}}, \qquad \eta = \min\!\left(1, \frac{x^*}{L}\right)`}
+            note="The rate no longer scales with C, so C_s stays in the group. Up to Da₀ = 2 the reactant reaches the sealed face, with θ = 1 − Da₀ξ + Da₀ξ²/2. Past it the reactant runs out at x*, where C and its slope both reach zero, and the rest is a dead zone. x* does not depend on L, so a thicker slab adds only dead tissue, and η = x*/L = √(2/Da₀)."
+            defaultOpen={bulkLaw === 'zero'}
+          />
         </div>
         <div className="space-y-4">
           <EquationCard
             title="How much of the slab is working"
             latex={String.raw`\eta = \frac{j(0)}{k_1 C_s L} = \frac{1}{\phi}\,\frac{1 - e^{-2\phi}}{1 + e^{-2\phi}}`}
             note="η → 1 as φ → 0, with every point reacting at the surface value. η → 1/φ = δ/L as φ grows, with only the outer δ at work. In between the change is broad: η = 0.76 at φ = 1, 0.48 at φ = 2 and 0.20 at φ = 5. What enters at x = 0 is exactly what reacts inside."
+          />
+          <EquationCard
+            key={`mm-${bulkLaw === 'mm'}`}
+            title="Michaelis–Menten: between the two"
+            latex={String.raw`\frac{d^2\theta}{d\xi^2} = \frac{\mathrm{Da}_1\,\theta}{1 + \beta\theta}, \qquad \mathrm{Da}_1 = \frac{V_{\max} L^2}{D K_m}, \qquad \beta = \frac{C_s}{K_m}, \qquad \mathrm{Da} = \frac{L^2/D}{(K_m + C_s)/V_{\max}} = \frac{\mathrm{Da}_1}{1 + \beta}`}
+            note="Two groups now. Dilute (β ≪ 1), the rate is V_maxC/K_m: first order with k₁ = V_max/K_m. Saturated (β ≫ 1), it is V_max: zero order with k₀ = V_max. No closed form covers the range between, so η here comes from solving the balance numerically, by Newton's method on a 2000-point grid. Writing Da with t_rxn = (K_m + C_s)/V_max puts all three laws on one axis."
+            defaultOpen={bulkLaw === 'mm'}
           />
           <EquationCard
             title="At a surface: two resistances in series"
@@ -364,6 +551,8 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
           <li>Load <strong>Evenly matched</strong> and watch where the red marks land. Raise k₁ a decade at a time. Where does the slab stop working?</li>
           <li>On the <strong>Enzyme in a thick gel slab</strong>, double L. The rate per unit area, j(0), barely moves. Why not?</li>
           <li>Load <strong>A drug crossing a thin metabolizing layer</strong> and count the flashes for ten seconds. They are few, and spread across the whole slab. Which step is slow?</li>
+          <li>Pick <strong>Zero order</strong> and load the thick slice with a dead core. Raise L: does the front move? Now raise C_s instead.</li>
+          <li>Pick <strong>Michaelis–Menten</strong> and step through the three bath values. Watch the C = K_m line on the canvas, and the η curve sliding from one dashed bound to the other.</li>
           <li>Switch to <strong>At the surface</strong> and load the fast sensor. Raise k by a decade: how much does the rate gain? Now halve the film thickness instead.</li>
           <li>Set Da = 1 in both tabs. Same number: what does each profile say about where the drop goes?</li>
         </ul>
@@ -391,7 +580,9 @@ function ModuleHeader() {
         gets: Da, the time diffusion needs to cross the body over the time the reaction needs to
         use the reactant up. At small Da the whole body works at full strength. At large Da the
         reaction is over within a thin layer at the surface, and the inside never sees the
-        reactant at all.
+        reactant at all. The rate law changes the details: a zero-order reaction can leave a dead
+        zone where nothing reacts, and Michaelis–Menten moves from first order to zero order as the
+        bath value passes K_m.
       </p>
     </header>
   );

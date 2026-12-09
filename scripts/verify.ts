@@ -80,6 +80,8 @@ import {
   DA_VIS, damkohlerBulk, damkohlerSurface, effectiveness, expectedRate, filmProfile, filmShare,
   fullCount, penetrationDepth as daDelta, reactStep, sealedFace, seedSteady, substeps, slabFluxPerCs,
   slabProfile, surfaceFluxPerC0, thiele, timeLapse, visualDa, wallValue, type ReactionBox,
+  bulkProfileFn, damkohlerMM, damkohlerZero, fullRate, makeField, mmProfile, solveMM,
+  zeroEffectiveness, zeroFront, zeroProfile, zeroSealedFace,
 } from '../src/lib/damkohler';
 import { DA_PRESETS } from '../src/modules/Damkohler/presets';
 import {
@@ -2364,6 +2366,135 @@ console.log('\nDamköhler: the walkers, which never see the profile, land on it'
     visualDa('bulk', 1e5) === DA_VIS.bulk.max && visualDa('surface', 1e5) === 300 && visualDa('bulk', 1e-9) === 0.01);
   check('time-lapse: 1 when reactions are frequent, up to 12 when rare',
     timeLapse(50) === 1 && timeLapse(1) === 5 && timeLapse(1e-6) === 12);
+}
+
+console.log('\nDamköhler: zero order, and the dead zone');
+{
+  check('Da0 = k0 L^2/(D C_s)', close(damkohlerZero(0.02, 0.03, 2e-5, 0.2), 4.5, 1e-12));
+  let worst = 0;
+  for (const Da0 of [0.5, 1.5, 4.5, 50]) {
+    const h = 1e-4;
+    for (const xi of [0.05, 0.2, 0.5]) {
+      if (zeroProfile(Da0, xi) <= 1e-6) continue;
+      const d2 = (zeroProfile(Da0, xi + h) - 2 * zeroProfile(Da0, xi) + zeroProfile(Da0, xi - h)) / (h * h);
+      worst = Math.max(worst, Math.abs(d2 / Da0 - 1));
+    }
+  }
+  check("the profile solves theta'' = Da0 wherever theta > 0", worst < 1e-4, String(worst));
+  check('theta(0) = 1, and a sealed face while Da0 <= 2: theta(1) = 1 - Da0/2',
+    [0.5, 1.5, 4.5, 50].every((d) => close(zeroProfile(d, 0), 1, 1e-12))
+      && close(zeroSealedFace(1.5), 0.25, 1e-12) && close(zeroProfile(1.5, 1), 0.25, 1e-12));
+  {
+    const Da0 = 4.5, xs = zeroFront(Da0), h = 1e-6;
+    check('past Da0 = 2 the front sits at xi* = sqrt(2/Da0), reached smoothly (theta and slope both 0)',
+      close(xs, 2 / 3, 1e-12) && zeroProfile(Da0, xs) === 0
+        && Math.abs((zeroProfile(Da0, xs - h) - zeroProfile(Da0, xs - 2 * h)) / h) < 1e-5);
+  }
+  check('continuous through Da0 = 2', Math.abs(zeroProfile(2, 0.7) - zeroProfile(2 + 1e-7, 0.7)) < 1e-6);
+  let bal = 0;
+  for (const Da0 of [1, 4.5, 50]) {
+    const h = 1e-6;
+    const slope = (zeroProfile(Da0, 0) - zeroProfile(Da0, h)) / h;
+    bal = Math.max(bal, Math.abs(slope / (Da0 * zeroEffectiveness(Da0)) - 1));
+  }
+  check('what enters is what reacts: -theta\'(0) = Da0 times the reacting fraction', bal < 1e-4, String(bal));
+}
+
+console.log('\nDamköhler: Michaelis-Menten, by Newton on a grid');
+{
+  const g = damkohlerMM(0.1, 1, 1, 0.03, 1e-6);
+  check('Da1 = Vmax L^2/(D Km), beta = C_s/Km, Da = Da1/(1 + beta)', close(g.Da1, 90, 1e-12) && g.beta === 1 && close(g.Da, 45, 1e-12));
+  check('beta -> 0 recovers first order exactly (Da = 0.1, 10, 300)',
+    [0.1, 10, 300].every((Da) => close(solveMM(Da, 1e-7).eta, effectiveness(thiele(Da)), 3e-4)));
+  check('beta -> infinity recovers zero order, dead zone included (Da0 = 4.5)', (() => {
+    const z = solveMM(4.5e4, 1e4);
+    return close(z.eta, zeroEffectiveness(4.5), 2e-3) && [0.2, 0.5, 0.8].every((xi) => Math.abs(mmProfile(z, xi) - zeroProfile(4.5, xi)) < 2e-3);
+  })());
+  check('the far end of the C_s slider converges too: beta = 1e6 is zero order (Da0 = 4.5 and 100)',
+    close(solveMM(4.5 * (1 + 1e6), 1e6).eta, zeroEffectiveness(4.5), 1e-3)
+      && close(solveMM(100 * (1 + 1e6), 1e6).eta, zeroEffectiveness(100), 1e-3));
+  check('the coarse grid of the chart (N = 400) holds within 0.5% across the plotted range',
+    [1e-4, 1, 20, 1e5].every((be) => [0.03, 1, 30, 1000].every((Da) =>
+      close(solveMM(Da * (1 + be), be, 400).eta, solveMM(Da * (1 + be), be, 4000).eta, 5e-3))));
+  const a = solveMM(90, 1, 1000), b = solveMM(90, 1, 4000);
+  check('converged on the grid: eta agrees at N = 1000 and 4000', close(a.eta, b.eta, 1e-5), a.eta + ' vs ' + b.eta);
+  {
+    const N = 4000; let worst = 0;
+    for (const i of [400, 1200, 2400]) {
+      const t = b.theta;
+      worst = Math.max(worst, Math.abs(((t[i - 1] - 2 * t[i] + t[i + 1]) * N * N) / ((90 * t[i]) / (1 + t[i])) - 1));
+    }
+    check("the solution satisfies theta'' = Da1 theta/(1 + beta theta)", worst < 1e-6, String(worst));
+    check('what enters is what reacts: the face slope matches the integrated reaction',
+      close((b.theta[0] - b.theta[1]) * N, b.slope0, 6e-3));
+  }
+  {
+    const beta = 3;
+    const grid = solveMM(1990 * (1 + beta), beta, 6000), thin = solveMM(2010 * (1 + beta), beta);
+    check('the hand-off to the thin-layer asymptote at Da = 2000 is seamless',
+      thin.asymptotic && close(grid.eta * Math.sqrt(1990), thin.eta * Math.sqrt(2010), 5e-3));
+  }
+  check('more substrate, more of the gel at work: eta rises with C_s/Km at fixed Vmax, Km',
+    solveMM(90, 0.05).eta < solveMM(90, 1).eta && solveMM(90, 1).eta < solveMM(90, 20).eta);
+}
+
+console.log('\nDamköhler: the zero-order and MM presets say what they compute');
+{
+  const P = (id: string) => DA_PRESETS.find((q) => q.id === id)!.params;
+  const z = (id: string) => { const q = P(id); return damkohlerZero(q.k, q.L, q.D, q.Cs!); };
+  check('fed: Da0 = 0.5, sealed face 75%, eta = 1', close(z('fed'), 0.5, 1e-9) && close(zeroSealedFace(0.5), 0.75, 1e-12) && zeroEffectiveness(0.5) === 1);
+  {
+    const q = P('critical');
+    check('critical: Da0 = 2, at L = sqrt(2 D C_s/k0) = 200 um', close(z('critical'), 2, 1e-9) && close(Math.sqrt((2 * q.D * q.Cs!) / q.k) * 1e4, 200, 1e-9));
+  }
+  {
+    const q = P('anoxic'); const Da0 = z('anoxic');
+    check('anoxic: Da0 = 4.5, front at 200 um, eta = 0.67', close(Da0, 4.5, 1e-9) && close(zeroFront(Da0) * q.L * 1e4, 200, 1e-9) && close(zeroEffectiveness(Da0), 0.667, 1e-3));
+  }
+  const m = (id: string) => { const q = P(id); const gr = damkohlerMM(q.k, q.Km!, q.Cs!, q.L, q.D); return { ...gr, sol: solveMM(gr.Da1, gr.beta) }; };
+  const dl = m('dilute');
+  check('dilute: Da = 86, eta = 0.11, next to first order 0.105', close(dl.Da, 85.7, 1e-3) && close(dl.sol.eta, 0.109, 0.01) && close(effectiveness(thiele(dl.Da1)), 0.105, 0.01));
+  const at = m('atkm');
+  check('at Km: Da = 45, eta = 0.17', close(at.Da, 45, 1e-9) && close(at.sol.eta, 0.165, 0.01));
+  const sa = m('saturated');
+  check('saturated: Da = 4.3, eta = 0.64 near zero order 0.67, sealed face 0.5%',
+    close(sa.Da, 4.286, 1e-3) && close(sa.sol.eta, 0.644, 0.01) && close(zeroEffectiveness(sa.Da1 / sa.beta), 0.667, 1e-3) && close(sa.sol.sealed, 0.0049, 0.05));
+}
+
+console.log('\nDamköhler: zero-order and MM walkers, reacting to their own local density');
+{
+  let seed = 4242 >>> 0;
+  const rand = () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const gauss = () => { let u = 0; while (u === 0) u = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rand()); };
+  const runLaw = (b: ReactionBox, seconds: number) => {
+    const prof = bulkProfileFn(b);
+    let ws = seedSteady(b, rand, prof);
+    const field = makeField(b, prof);
+    const h = 1 / 60, sub = substeps(b, h);
+    let reacted = 0, t = 0;
+    for (let i = 0; i < Math.round(seconds / h); i++) {
+      for (let k = 0; k < sub; k++) {
+        const r = reactStep(ws, b, h / sub, rand, gauss, field);
+        ws = r.walkers;
+        if (i > 300) reacted += r.reacted.length;
+      }
+      if (i > 300) t += h;
+    }
+    return reacted / t;
+  };
+  const box = (law: 'zero' | 'mm', Da: number, beta = 0): ReactionBox => ({
+    site: 'bulk', law, beta, D: 600, Da, x0: 0, x1: 500, y0: 0, y1: 120, z0: 0, z1: 0, bath: 30, density: 0.02,
+  });
+  const zb = box('zero', 4.5);
+  const rz = runLaw(zb, 150);
+  check('zero order, Da0 = 4.5 (a dead zone): counted rate within 8% of eta k0 V', close(rz, expectedRate(zb), 0.08),
+    rz.toFixed(2) + ' vs ' + expectedRate(zb).toFixed(2));
+  const mb = box('mm', 90, 1);
+  const rm = runLaw(mb, 150);
+  check('MM, Da1 = 90 and C_s = Km: counted rate within 8% of the solver', close(rm, expectedRate(mb), 0.08),
+    rm.toFixed(2) + ' vs ' + expectedRate(mb).toFixed(2));
+  check('fullRate carries the law: MM at beta = 1 is half the first-order rate at the same Da1',
+    close(fullRate(mb), fullRate({ ...mb, law: 'first' }) / 2, 1e-12));
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} FAILED`}`);

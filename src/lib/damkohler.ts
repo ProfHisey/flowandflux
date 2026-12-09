@@ -113,6 +113,153 @@ export function filmShare(Da: number): number {
 }
 
 /* ------------------------------------------------------------------ *
+ * Other rate laws in the same slab (C(0) = C_s, sealed at x = L)
+ * ------------------------------------------------------------------ */
+
+/**
+ * The bulk reaction's rate law. First order is the case above. The other two
+ * keep C_s in the answer, because the rate no longer scales with C:
+ *
+ * ZERO ORDER, eps_dot = -k0 wherever C > 0 (a saturated enzyme; tissue using
+ * oxygen). theta'' = Da0, Da0 = k0 L^2 / (D C_s) = t_diff/t_rxn with
+ * t_rxn = C_s/k0, the time to use up the surface value. While Da0 <= 2 the
+ * reactant reaches the sealed face:
+ *     theta = 1 - Da0 xi + Da0 xi^2/2,      theta(1) = 1 - Da0/2
+ * Past Da0 = 2 it runs out at xi* = sqrt(2/Da0), and the rest is a DEAD
+ * ZONE with C = 0 (theta and its slope both reach zero there, smoothly):
+ *     theta = (Da0/2)(xi* - xi)^2  for xi < xi*,   0 beyond
+ * eta = xi* (the reacting fraction, since the rate is full wherever C > 0).
+ *
+ * MICHAELIS-MENTEN, eps_dot = -Vmax C/(Km + C). No closed form:
+ *     theta'' = Da1 theta/(1 + beta theta),
+ *     Da1 = Vmax L^2/(D Km)  (the first-order Da at low C),  beta = C_s/Km
+ * C_s << Km: first order with k1 = Vmax/Km. C_s >> Km: zero order with
+ * k0 = Vmax. One headline number covers all three laws, Da = t_diff/t_rxn,
+ * with t_rxn = (Km + C_s)/Vmax here, so Da = Da1/(1 + beta), which tends to
+ * Da1 at small beta and to Da0 = Vmax L^2/(D C_s) at large beta.
+ * eta = (1 + beta) * integral of theta/(1 + beta theta) over the slab.
+ */
+export type RateLaw = 'first' | 'zero' | 'mm';
+
+/** Da0 = k0 L^2/(D C_s); k0 and C_s in any consistent units (mM/s and mM). */
+export function damkohlerZero(k0: number, L: number, D: number, Cs: number): number {
+  return (k0 * L * L) / (D * Cs);
+}
+
+/** Where the reactant runs out, as a fraction of L (x_star / L): 1, meaning
+ *  it reaches the sealed face, up to Da0 = 2. */
+export function zeroFront(Da0: number): number {
+  return Da0 <= 2 ? 1 : Math.sqrt(2 / Da0);
+}
+
+/** theta = C/C_s for the zero-order slab. */
+export function zeroProfile(Da0: number, xi: number): number {
+  if (Da0 <= 2) return 1 - Da0 * xi + (Da0 * xi * xi) / 2;
+  const xs = Math.sqrt(2 / Da0);
+  return xi < xs ? (Da0 / 2) * (xs - xi) ** 2 : 0;
+}
+
+/** C(L)/C_s at the sealed face: zero once a dead zone has formed. */
+export function zeroSealedFace(Da0: number): number {
+  return Math.max(0, 1 - Da0 / 2);
+}
+
+/** eta for zero order: the fraction of the slab that reacts at all. */
+export function zeroEffectiveness(Da0: number): number {
+  return zeroFront(Da0);
+}
+
+/** The MM groups from dimensional inputs (Vmax mM/s, Km mM, C_s mM, L cm, D cm^2/s). */
+export function damkohlerMM(Vmax: number, Km: number, Cs: number, L: number, D: number) {
+  const Da1 = (Vmax * L * L) / (D * Km);
+  const beta = Cs / Km;
+  return { Da1, beta, Da: Da1 / (1 + beta) };
+}
+
+export interface MMSolution {
+  /** theta at N + 1 evenly spaced nodes, xi = i/N. */
+  theta: Float64Array;
+  /** -dtheta/dxi at the face, from the balance: Da1 * integral of g. */
+  slope0: number;
+  eta: number;
+  sealed: number;
+  /** True when the thin-layer asymptote was used in place of the grid. */
+  asymptotic: boolean;
+}
+
+/** integral_0^1 theta/(1 + beta theta) dtheta, the reaction's "capacity". */
+function mmCapacity(beta: number): number {
+  if (beta < 1e-4) return 0.5 - beta / 3;
+  return 1 / beta - Math.log1p(beta) / (beta * beta);
+}
+
+/**
+ * Michaelis-Menten in the slab, by Newton's method on a uniform grid (second
+ * order; the Jacobian is tridiagonal). Starts from the nearer limit at the
+ * headline Da: the first-order profile while C_s < Km, the zero-order one
+ * above (from the first-order start, C_s/Km = 1e6 needs 140 iterations; from
+ * the zero-order start, about 5 at every beta). Past a headline Da of 2000 the reaction zone is thinner
+ * than the grid can resolve, and the exact thin-layer result takes over:
+ * -theta'(0) = sqrt(2 Da1 * integral_0^1 g dtheta) (the reactant is gone long
+ * before the sealed face, so only the face's neighborhood matters).
+ */
+export function solveMM(Da1: number, beta: number, N = 2000): MMSolution {
+  const Da = Da1 / (1 + beta);
+  const theta = new Float64Array(N + 1);
+  if (Da > 2000) {
+    const slope0 = Math.sqrt(2 * Da1 * mmCapacity(beta));
+    // A profile for drawing only: the first-order shape at the headline Da.
+    const phi = Math.sqrt(Da);
+    for (let i = 0; i <= N; i++) theta[i] = slabProfile(phi, i / N);
+    return { theta, slope0, eta: (slope0 * (1 + beta)) / Da1, sealed: 0, asymptotic: true };
+  }
+  const phi0 = Math.sqrt(Math.max(Da, 1e-12));
+  for (let i = 0; i <= N; i++) theta[i] = beta < 1 ? slabProfile(phi0, i / N) : zeroProfile(Da, i / N);
+  const d2 = N * N; // 1/dx^2
+  const g = (t: number) => t / (1 + beta * t);
+  const gp = (t: number) => 1 / (1 + beta * t) ** 2;
+  const a = new Float64Array(N + 1), bb = new Float64Array(N + 1), c = new Float64Array(N + 1), r = new Float64Array(N + 1);
+  for (let it = 0; it < 100; it++) {
+    // Unknowns theta_1..theta_N; theta_0 = 1; ghost theta_{N+1} = theta_{N-1}.
+    for (let i = 1; i <= N; i++) {
+      const left = theta[i - 1];
+      const right = i < N ? theta[i + 1] : theta[N - 1];
+      r[i] = -((left - 2 * theta[i] + right) * d2 - Da1 * g(theta[i]));
+      bb[i] = -2 * d2 - Da1 * gp(theta[i]);
+      a[i] = i > 1 ? d2 : 0;
+      c[i] = i < N ? d2 : 0;
+      if (i === N) a[i] = 2 * d2;
+    }
+    // Thomas algorithm for J * delta = r.
+    for (let i = 2; i <= N; i++) {
+      const m = a[i] / bb[i - 1];
+      bb[i] -= m * c[i - 1];
+      r[i] -= m * r[i - 1];
+    }
+    const delta = new Float64Array(N + 1);
+    delta[N] = r[N] / bb[N];
+    for (let i = N - 1; i >= 1; i--) delta[i] = (r[i] - c[i] * delta[i + 1]) / bb[i];
+    let worst = 0;
+    for (let i = 1; i <= N; i++) {
+      theta[i] = Math.max(0, theta[i] + delta[i]);
+      worst = Math.max(worst, Math.abs(delta[i]));
+    }
+    if (worst < 1e-13) break;
+  }
+  let integral = 0;
+  for (let i = 0; i < N; i++) integral += (g(theta[i]) + g(theta[i + 1])) / (2 * N);
+  return { theta, slope0: Da1 * integral, eta: (1 + beta) * integral, sealed: theta[N], asymptotic: false };
+}
+
+/** theta at xi from a solution, by linear interpolation. */
+export function mmProfile(sol: MMSolution, xi: number): number {
+  const N = sol.theta.length - 1;
+  const f = Math.min(N, Math.max(0, xi * N));
+  const i = Math.min(N - 1, Math.floor(f));
+  return sol.theta[i] + (sol.theta[i + 1] - sol.theta[i]) * (f - i);
+}
+
+/* ------------------------------------------------------------------ *
  * The canvases' walkers. Shipped here so verify.ts tests the same code.
  * ------------------------------------------------------------------ */
 
@@ -134,8 +281,14 @@ export function visualDa(site: ReactionSite, Da: number): number {
 
 /** Identifies one setting of the 2D canvas. Its counts carry the tag, so a
  *  reader can drop counts from a setting that has since changed. */
-export function statsTag(site: ReactionSite, DaV: number, L: number): string {
-  return site + '|' + DaV + '|' + L;
+export function statsTag(site: ReactionSite, DaV: number, L: number, law: RateLaw = 'first', betaV = 0): string {
+  return site + '|' + law + '|' + DaV + '|' + betaV + '|' + L;
+}
+
+/** C_s/Km the animation can show: past 100 it is zero order to the eye, and
+ *  below 0.01 first order. Pinned like Da, and said so on the canvas. */
+export function visualBeta(beta: number): number {
+  return Math.min(100, Math.max(0.01, Number.isFinite(beta) ? beta : 0.01));
 }
 
 /** Thickness of the reactive skin at a wall, in walker length units (px).
@@ -148,8 +301,13 @@ export interface ReactionBox {
   site: ReactionSite;
   /** Visual diffusivity, length^2/s. */
   D: number;
-  /** The Da to animate (already pinned by visualDa). */
+  /** The Da to animate (already pinned by visualDa). For the bulk rate laws
+   *  this is the law's own parameter: Da (first), Da0 (zero), Da1 (MM). */
   Da: number;
+  /** Bulk rate law; first order if absent. */
+  law?: RateLaw;
+  /** C_s/Km, for Michaelis-Menten. */
+  beta?: number;
   /** Slab or film: x0 is the bathed face, x1 the sealed or reactive one. */
   x0: number; x1: number;
   y0: number; y1: number;
@@ -181,22 +339,96 @@ export function fullCount(b: ReactionBox): number {
   return b.density * (b.x1 - b.x0) * cross(b);
 }
 
+/** Per-walker rate multiplier at local theta = C/C_s: the rate law, divided
+ *  by C. 1 for first order; 1/theta for zero order (a fixed rate per volume,
+ *  shared among whoever is there); 1/(1 + beta theta) for MM (each walker's
+ *  chance falls as its neighborhood crowds the enzyme). */
+function lawFactor(b: ReactionBox, th: number): number {
+  if (b.law === 'zero') return 1 / Math.max(th, 1e-3);
+  if (b.law === 'mm') return 1 / (1 + (b.beta ?? 0) * th);
+  return 1;
+}
+
+/** Reactions per second if every point sat at the bath value (eta = 1). */
+export function fullRate(b: ReactionBox): number {
+  return boxK1(b) * fullCount(b) * lawFactor(b, 1);
+}
+
+/** The bulk steady profile theta(xi) for the box's law (one MM solve). */
+export function bulkProfileFn(b: ReactionBox): (xi: number) => number {
+  if (b.law === 'zero') return (xi) => zeroProfile(b.Da, xi);
+  if (b.law === 'mm') {
+    const sol = solveMM(b.Da, b.beta ?? 0, 800);
+    return (xi) => mmProfile(sol, xi);
+  }
+  const phi = thiele(b.Da);
+  return (xi) => slabProfile(phi, xi);
+}
+
+/** eta for the box's law (the visual copy, pinned parameters). */
+export function bulkEta(b: ReactionBox): number {
+  if (b.law === 'zero') return zeroEffectiveness(b.Da);
+  if (b.law === 'mm') return solveMM(b.Da, b.beta ?? 0, 800).eta;
+  return effectiveness(thiele(b.Da));
+}
+
 /** Steady reaction rate the box should show, walkers/s. */
 export function expectedRate(b: ReactionBox): number {
-  if (b.site === 'bulk') return boxK1(b) * fullCount(b) * effectiveness(thiele(b.Da));
+  if (b.site === 'bulk') return fullRate(b) * bulkEta(b);
   return ((b.D * b.density * cross(b)) / (b.x1 - b.x0)) * filmShare(b.Da);
+}
+
+/**
+ * The local concentration the reaction responds to, for the zero-order and
+ * MM laws: walker density in bins along x, on a running average over TAU_FIELD
+ * seconds, as a fraction of the bath density. It starts on the steady profile
+ * (as the walkers do) and from then on follows the walkers alone. First order
+ * needs none of this: there the per-walker chance does not depend on C.
+ */
+export interface DensityField { theta: Float64Array }
+export const TAU_FIELD = 0.5;
+
+/** Bins fine enough for the reaction zone: about L/sqrt(Da)/3 wide, 40 to 250. */
+export function fieldBins(b: ReactionBox): number {
+  const L = b.x1 - b.x0;
+  const delta = L / Math.sqrt(Math.max(b.Da, 1e-9));
+  return Math.max(40, Math.min(250, Math.ceil(L / Math.max(2, delta / 3))));
+}
+
+export function makeField(b: ReactionBox, prof: (xi: number) => number): DensityField {
+  const n = fieldBins(b);
+  return { theta: Float64Array.from({ length: n }, (_, i) => prof((i + 0.5) / n)) };
+}
+
+function fieldAt(f: DensityField, b: ReactionBox, x: number): number {
+  const n = f.theta.length;
+  const i = Math.min(n - 1, Math.max(0, Math.floor(((x - b.x0) / (b.x1 - b.x0)) * n)));
+  return f.theta[i];
+}
+
+function updateField(f: DensityField, ws: Walker[], b: ReactionBox, h: number): void {
+  const n = f.theta.length;
+  const counts = new Float64Array(n);
+  const L = b.x1 - b.x0;
+  for (const q of ws) {
+    if (q.x < b.x0) continue;
+    counts[Math.min(n - 1, Math.floor(((q.x - b.x0) / L) * n))]++;
+  }
+  const full = b.density * (L / n) * cross(b);
+  const a = 1 - Math.exp(-h / TAU_FIELD);
+  for (let i = 0; i < n; i++) f.theta[i] += a * (counts[i] / full - f.theta[i]);
 }
 
 /** Seed straight onto the steady profile (the house cold-start policy), so a
  *  new setting shows its answer at once instead of after t_diff. */
-export function seedSteady(b: ReactionBox, rand: () => number): Walker[] {
+export function seedSteady(b: ReactionBox, rand: () => number, prof?: (xi: number) => number): Walker[] {
   const out: Walker[] = [];
   const n = Math.round(fullCount(b));
-  const phi = thiele(b.Da);
+  const shape = prof ?? (b.site === 'bulk' ? bulkProfileFn(b) : (xi: number) => filmProfile(b.Da, xi));
   const flat = !(b.z1 > b.z0);
   for (let i = 0; i < n; i++) {
     const xi = rand();
-    const keep = b.site === 'bulk' ? slabProfile(phi, xi) : filmProfile(b.Da, xi);
+    const keep = shape(xi);
     if (rand() < keep) {
       out.push({
         x: b.x0 + xi * (b.x1 - b.x0),
@@ -223,11 +455,15 @@ export interface StepResult {
  * walls and the far face, and inside the body reacts by chance alone:
  * probability 1 - e^{-k1 h} anywhere (bulk), or k h / SKIN within SKIN of the
  * far face (surface). No walker ever sees the profile; it emerges.
- * h must keep k h / SKIN below 1 for the surface case (sub-step if not).
+ * For the zero-order and MM laws the chance also depends on the local
+ * concentration, read from `field` (the walkers' own running density), which
+ * is updated here every step. h must keep k h / SKIN below 1 for the surface
+ * case (sub-step if not).
  */
 export function reactStep(
   ws: Walker[], b: ReactionBox, h: number,
   rand: () => number, gauss: () => number,
+  field?: DensityField,
 ): StepResult {
   const flat = !(b.z1 > b.z0);
   const kept: Walker[] = [];
@@ -242,6 +478,8 @@ export function reactStep(
   }
   const s = Math.sqrt(2 * b.D * h);
   const pBulk = 1 - Math.exp(-boxK1(b) * h);
+  const k1h = boxK1(b) * h;
+  const local = b.site === 'bulk' && (b.law === 'zero' || b.law === 'mm') && field;
   const pSkin = Math.min(1, (boxKSurface(b) * h) / SKIN);
   const walkers: Walker[] = [];
   const reacted: Walker[] = [];
@@ -264,12 +502,13 @@ export function reactStep(
     if (!now && was) netIn--;
     if (now) {
       const react = b.site === 'bulk'
-        ? rand() < pBulk
+        ? rand() < (local ? 1 - Math.exp(-k1h * lawFactor(b, fieldAt(field!, b, q.x))) : pBulk)
         : q.x > b.x1 - SKIN && rand() < pSkin;
       if (react) { reacted.push(q); continue; }
     }
     walkers.push(q);
   }
+  if (local) updateField(field!, walkers, b, h);
   return { walkers, reacted, netIn };
 }
 

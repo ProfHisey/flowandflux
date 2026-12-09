@@ -35,9 +35,11 @@ Eighteen interactive modules, grouped by physics:
   live ΔT budget), and boundary conditions — steady
   diffusion with generation where you pick a condition for each face and watch
   which profile you get, including the pairs that admit no steady state at all.
-  Then the Damköhler number: walkers that react inside a slab or at a wall, each
-  reaction marked where it happens, so you can see how much of the body is
-  actually working (the effectiveness factor, counted and compared with theory).
+  Then the Damköhler number: walkers that react inside a slab (first order, zero
+  order or Michaelis–Menten) or at a wall, each reaction marked where it happens,
+  so you can see how much of the body is actually working (the effectiveness
+  factor, counted and compared with theory) and, under zero order, where a dead
+  zone begins.
 - **Unsteady** — bolus dispersion (a spreading Gaussian the walkers keep landing
   on, for a release of mass or of heat), semi-infinite media (a face held or fed
   through a film, a front marching in as √t, and the similarity collapse that
