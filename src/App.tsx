@@ -13,6 +13,7 @@ import { PecletModule } from './modules/Peclet/PecletModule';
 import { CoolingModule } from './modules/Cooling/CoolingModule';
 import { WallModule } from './modules/Wall/WallModule';
 import { BoundaryConditionsModule } from './modules/BoundaryConditions/BCModule';
+import { DamkohlerModule } from './modules/Damkohler/DamkohlerModule';
 import { SemiInfiniteModule } from './modules/SemiInfinite/SemiInfiniteModule';
 import { TransientModule } from './modules/Transient/TransientModule';
 // Heisler charts are UNPUBLISHED for now (Sept 2026) — module code intact in
@@ -64,6 +65,7 @@ const GROUPS: ModuleGroup[] = [
       { id: 'newton', name: "Newton's law of viscosity", tag: 'momentum down a gradient' },
       { id: 'wall', name: 'Transport resistance', tag: "Ohm's law for heat and mass — layers as resistors" },
       { id: 'bc', name: 'Boundary conditions', tag: 'value, flux, or a film — what closes the equation' },
+      { id: 'damkohler', name: 'The Damköhler number', tag: 'reaction against diffusion: which step is slow' },
     ],
   },
   {
@@ -375,6 +377,7 @@ export default function App() {
         {moduleId === 'fourier' && <FourierLawModule dark={dark} />}
         {moduleId === 'wall' && <WallModule dark={dark} />}
         {moduleId === 'bc' && <BoundaryConditionsModule dark={dark} />}
+        {moduleId === 'damkohler' && <DamkohlerModule dark={dark} />}
         {moduleId === 'bolus' && <UnsteadyModule dark={dark} />}
         {moduleId === 'semi' && <SemiInfiniteModule dark={dark} />}
         {moduleId === 'touch' && <TransientModule dark={dark} />}

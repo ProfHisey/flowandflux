@@ -77,6 +77,12 @@ import {
   heldHeatEnergy, heldHeatFlux, penetration, surfaceFilm, thetaFilm, thetaHeld,
 } from '../src/lib/semiinf';
 import {
+  DA_VIS, damkohlerBulk, damkohlerSurface, effectiveness, expectedRate, filmProfile, filmShare,
+  fullCount, penetrationDepth as daDelta, reactStep, sealedFace, seedSteady, substeps, slabFluxPerCs,
+  slabProfile, surfaceFluxPerC0, thiele, timeLapse, visualDa, wallValue, type ReactionBox,
+} from '../src/lib/damkohler';
+import { DA_PRESETS } from '../src/modules/Damkohler/presets';
+import {
   areaAvgT, areaAvgTNumeric, mixingCupT, mixingCupTNumeric, tempAt as mcTempAt,
   velocityAt as mcVelocityAt, type MixingCupParams,
 } from '../src/lib/mixingcup';
@@ -2228,6 +2234,136 @@ console.log('\nBolus: plane, line, point — C = M_n/(4 pi D t)^{n/2} e^{-r^2/4D
   const pr = profileN(2, M / Lline, D, t, 100);
   check('profileN: starts at the source with the line peak, ghosts higher at the center',
     pr[0].r === 0 && close(pr[0].C, peakLine(M / Lline, D, t), 1e-12) && pr[0].Cquarter > pr[0].Chalf && pr[0].Chalf > pr[0].C);
+}
+
+// --- Damköhler: reaction against diffusion ----------------------------------
+// Bulk: D C'' - k1 C = 0 in a slab, C(0) = C_s, C'(L) = 0; Da = k1 L^2/D = phi^2.
+// Surface: a film with -D C'(L) = k C(L); Da = kL/D, C(L)/C_0 = 1/(1 + Da).
+console.log('\nDamköhler: the slab with a first-order sink');
+{
+  check('Da = k1 L^2 / D, and phi = sqrt(Da) = L/delta',
+    close(damkohlerBulk(1e-2, 0.01, 1e-6), 1, 1e-12)
+      && close(0.01 / daDelta(1e-6, 1e-2), thiele(1), 1e-12));
+  // The worked values the lecture quotes: 0.76 at phi = 1, 0.48 at 2, 0.20 at 5.
+  check('eta = 0.762 at phi = 1, 0.482 at 2, 0.200 at 5',
+    close(effectiveness(1), 0.7616, 1e-3) && close(effectiveness(2), 0.4820, 1e-3)
+      && close(effectiveness(5), 0.2000, 1e-3),
+    [1, 2, 5].map((f) => effectiveness(f).toFixed(4)).join(' '));
+  check('eta -> 1 as phi -> 0 (reaction-limited), smoothly through the series switch',
+    close(effectiveness(1e-4), 1, 1e-8) && close(effectiveness(1e-6), effectiveness(1.0001e-6), 1e-9));
+  check('eta -> 1/phi = delta/L as phi grows (diffusion-limited)', close(effectiveness(40) * 40, 1, 1e-9));
+  let bcWorst = 0, odeWorst = 0;
+  for (const phi of [0.3, 1, 3, 10]) {
+    const h = 1e-4;
+    bcWorst = Math.max(bcWorst, Math.abs(slabProfile(phi, 0) - 1),
+      Math.abs((slabProfile(phi, 1) - slabProfile(phi, 1 - h)) / h) / phi);
+    for (const xi of [0.2, 0.5, 0.8]) {
+      const hh = 1e-3;
+      const d2 = (slabProfile(phi, xi + hh) - 2 * slabProfile(phi, xi) + slabProfile(phi, xi - hh)) / (hh * hh);
+      odeWorst = Math.max(odeWorst, Math.abs(d2 / (phi * phi * slabProfile(phi, xi)) - 1));
+    }
+  }
+  check('both conditions hold: theta(0) = 1 and a sealed face, dtheta/dxi(1) = 0', bcWorst < 2e-3, String(bcWorst));
+  check("the profile solves theta'' = Da theta", odeWorst < 1e-4, String(odeWorst));
+  // What enters is what reacts: eta (from the flux in) equals the integral of theta.
+  let balWorst = 0;
+  for (const phi of [0.1, 1, 4, 20]) {
+    let integral = 0; const N = 4000;
+    for (let i = 0; i < N; i++) integral += slabProfile(phi, (i + 0.5) / N) / N;
+    balWorst = Math.max(balWorst, Math.abs(integral / effectiveness(phi) - 1));
+  }
+  check('what enters is what reacts: eta = integral of C/C_s over the slab', balWorst < 1e-5, String(balWorst));
+  check('the sealed face: theta(1) = 2e^-phi/(1 + e^-2phi), thin limit 1 - phi^2/2, thick 2e^-phi',
+    close(sealedFace(1.3), slabProfile(1.3, 1), 1e-12) && close(sealedFace(0.05), 1 - 0.05 ** 2 / 2, 1e-5)
+      && close(sealedFace(15), 2 * Math.exp(-15), 1e-9));
+  check('j(0)/C_s = eta k1 L (the flux in per unit surface value)',
+    close(slabFluxPerCs(0.1, 1e-6, 0.05), effectiveness(thiele(damkohlerBulk(0.1, 0.05, 1e-6))) * 0.1 * 0.05, 1e-12));
+  check('stable at the extremes: phi = 1e3 is finite, no NaN anywhere',
+    [0, 0.5, 1].every((xi) => Number.isFinite(slabProfile(1e3, xi))) && Number.isFinite(effectiveness(1e3)));
+}
+
+console.log('\nDamköhler: a reaction at the surface');
+{
+  check('Da = kL/D; C(L)/C_0 = 1/(1 + Da)', close(damkohlerSurface(1e-3, 0.01, 1e-5), 1, 1e-12) && close(wallValue(1), 0.5, 1e-12));
+  check('the wall condition holds: -dtheta/dxi at the wall = Da theta(1)',
+    [0.1, 1, 30].every((Da) => close(filmProfile(Da, 0) - filmProfile(Da, 1), Da * filmProfile(Da, 1), 1e-12)));
+  check('two resistances in series: j/C_0 = k/(1 + Da) = 1/(L/D + 1/k)',
+    close(surfaceFluxPerC0(0.02, 0.01, 1e-5), 1 / (0.01 / 1e-5 + 1 / 0.02), 1e-12));
+  check('the sphere gives the same surface value: 1 - Da/(1 + Da) = 1/(1 + Da)',
+    [0.05, 1, 20].every((Da) => close(1 - Da / (1 + Da), wallValue(Da), 1e-12)));
+  check('the drop splits Da/(1 + Da) across the film, 1/(1 + Da) at the wall',
+    close(filmShare(3) + wallValue(3), 1, 1e-12) && close(filmShare(3), 0.75, 1e-12));
+}
+
+console.log('\nDamköhler: every preset says what it computes');
+{
+  const P = (id: string) => DA_PRESETS.find((p) => p.id === id)!.params;
+  const bulk = (id: string) => { const q = P(id); const Da = damkohlerBulk(q.k, q.L, q.D); return { Da, phi: thiele(Da), delta: daDelta(q.D, q.k) }; };
+  const surf = (id: string) => { const q = P(id); return damkohlerSurface(q.k, q.L, q.D); };
+  const a = bulk('layer');
+  check('layer: Da = 0.1, delta = 316 um, eta = 0.97', close(a.Da, 0.1, 1e-9) && close(a.delta * 1e4, 316, 2e-3) && close(effectiveness(a.phi), 0.97, 3e-3));
+  const m = bulk('matched');
+  check('matched: Da = 1, delta = L = 100 um, eta = 0.76, sealed face 65%',
+    close(m.Da, 1, 1e-9) && close(m.delta * 1e4, 100, 1e-9) && close(effectiveness(m.phi), 0.76, 3e-3) && close(sealedFace(m.phi), 0.65, 5e-3));
+  const g = bulk('gel');
+  check('gel: Da = 250, delta = 32 um, eta = 0.063 (about 6%)',
+    close(g.Da, 250, 1e-9) && close(g.delta * 1e4, 32, 0.02) && close(effectiveness(g.phi), 0.063, 0.01));
+  check('coated: Da = 0.01, the wall sees 99%', close(surf('coated'), 0.01, 1e-9) && close(wallValue(surf('coated')), 0.99, 1e-3));
+  check('film: Da = 1, C(L) = C_0/2', close(surf('film'), 1, 1e-9) && close(wallValue(1), 0.5, 1e-12));
+  const sd = surf('sensor');
+  check('sensor: Da = 20, wall under 5%, rate 95% of D C_0/L', close(sd, 20, 1e-9) && wallValue(sd) < 0.05 && close(filmShare(sd), 0.952, 1e-3));
+}
+
+console.log('\nDamköhler: the walkers, which never see the profile, land on it');
+{
+  // The shipped step, run with a seeded generator so the check is repeatable.
+  let seed = 20261209 >>> 0;
+  const rand = () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const gauss = () => { let u = 0; while (u === 0) u = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rand()); };
+  const run = (b: ReactionBox, seconds: number) => {
+    const h = 1 / 60;
+    let ws = seedSteady(b, rand);
+    let reacted = 0, inn = 0, t = 0;
+    const sub = substeps(b, h);
+    for (let i = 0; i < Math.round(seconds / h); i++) {
+      for (let k = 0; k < sub; k++) {
+        const r = reactStep(ws, b, h / sub, rand, gauss);
+        ws = r.walkers;
+        if (i > 600) { reacted += r.reacted.length; inn += r.netIn; }
+      }
+      if (i > 600) t += h;
+    }
+    return { rate: reacted / t, inRate: inn / t };
+  };
+  const box = (site: 'bulk' | 'surface', Da: number): ReactionBox => ({
+    site, D: 600, Da, x0: 0, x1: 500, y0: 0, y1: 120, z0: 0, z1: 0, bath: 30, density: 0.02,
+  });
+  const bulk = box('bulk', 10);
+  const rb = run(bulk, 160);
+  check('bulk, Da = 10: counted reaction rate within 8% of eta k1 N', close(rb.rate, expectedRate(bulk), 0.08),
+    rb.rate.toFixed(2) + ' vs ' + expectedRate(bulk).toFixed(2));
+  check('bulk: what enters is what reacts (within 8%)', close(rb.inRate, rb.rate, 0.08), rb.inRate.toFixed(2) + ' vs ' + rb.rate.toFixed(2));
+  // At large Da the zone where reactions happen is a few steps thick; the
+  // sub-stepping keeps the walk from undercounting it (15% low at Da = 1000
+  // with one step per frame, before the fix).
+  const deep = box('bulk', 300);
+  const rd = run(deep, 120);
+  check('bulk, Da = 300: still within 5% when delta is a few px thick', close(rd.rate, expectedRate(deep), 0.05),
+    rd.rate.toFixed(2) + ' vs ' + expectedRate(deep).toFixed(2));
+  const sfc = box('surface', 3);
+  const rs = run(sfc, 160);
+  check('surface, Da = 3: counted wall rate within 8% of (D C_0/L) Da/(1 + Da)', close(rs.rate, expectedRate(sfc), 0.08),
+    rs.rate.toFixed(2) + ' vs ' + expectedRate(sfc).toFixed(2));
+  {
+    let n = 0;
+    for (let i = 0; i < 20; i++) n += seedSteady(bulk, rand).length / 20;
+    check('seeding starts on the steady profile: eta N walkers inside (mean of 20, within 3%)',
+      close(n, fullCount(bulk) * effectiveness(thiele(10)), 0.03), n.toFixed(1) + ' vs ' + (fullCount(bulk) * effectiveness(thiele(10))).toFixed(1));
+  }
+  check('the visual window pins Da at 0.01 .. 1000 (bulk) and 0.01 .. 300 (surface)',
+    visualDa('bulk', 1e5) === DA_VIS.bulk.max && visualDa('surface', 1e5) === 300 && visualDa('bulk', 1e-9) === 0.01);
+  check('time-lapse: 1 when reactions are frequent, up to 12 when rare',
+    timeLapse(50) === 1 && timeLapse(1) === 5 && timeLapse(1e-6) === 12);
 }
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} FAILED`}`);
