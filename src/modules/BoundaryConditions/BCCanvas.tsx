@@ -295,8 +295,9 @@ export function BCCanvas({ params, cargo, ghostH, dark }: BCCanvasProps) {
     ctx.font = '500 11px ui-sans-serif, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = faint;
-    ctx.fillText(cargo === 'heat' ? 'solid' : 'material',
-      ((showMirror ? xMirror : xIn) + xOut) / 2, yTop + 14);
+    // Over the solved half only: centered on the whole mirrored body, it would
+    // land on the midplane label.
+    ctx.fillText(cargo === 'heat' ? 'solid' : 'material', (xIn + xOut) / 2, yTop + 14);
     if (params.outer.kind === 'value') {
       ctx.fillText('stirred bath', (xOut + xRight) / 2, yTop + 14);
     } else if (params.outer.kind === 'mixed') {
@@ -322,10 +323,14 @@ export function BCCanvas({ params, cargo, ghostH, dark }: BCCanvasProps) {
       const mirrored = pts.map((q) => ({ x: 2 * xIn - q.x, y: q.y }));
       stroke(ctx, mirrored, pal.ghost, 1.6, [2, 3]);
       dashLine(ctx, xIn, yTop + 20, xIn, yBot, accent, [3, 3], 1);
+      // Labeled from the mirror side, ending at the line: the solved half's
+      // top already carries the band caption, and on a phone the two
+      // collide if both sit there.
       ctx.fillStyle = accent;
       ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(params.geometry === 'slab' ? 'midplane' : 'center, r = 0', xIn - 4, yTop + 12);
       ctx.textAlign = 'center';
-      ctx.fillText(params.geometry === 'slab' ? 'midplane' : 'center, r = 0', xIn, yTop + 12);
       ctx.fillStyle = faint;
       ctx.font = '500 10px ui-sans-serif, system-ui, sans-serif';
       ctx.fillText('mirror', (xMirror + xIn) / 2, yBot - 8);
