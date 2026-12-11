@@ -27,6 +27,7 @@ import { WalkerModule } from './modules/Walker/WalkerModule';
 import { RttModule } from './modules/Rtt/RttModule';
 import { RttLiteModule } from './modules/Rtt/RttLiteModule';
 import { useModuleAnalytics } from './hooks/useModuleAnalytics';
+import { FeedbackForm } from './components/FeedbackForm';
 import { ANALYTICS_ENABLED, isOptedOut, setOptedOut } from './lib/analytics';
 
 /**
@@ -116,7 +117,8 @@ type ModuleId = string;
 
 function initialModule(): ModuleId {
   const h = window.location.hash.replace('#', '');
-  if (h === 'about') return 'about';
+  // #feedback is a shareable link straight to the form on the About page.
+  if (h === 'about' || h === 'feedback') return 'about';
   // 'perfusion' is deliberately out of the nav, and therefore out of ALL —
   // so it needs its own case or #perfusion silently lands on the divider and
   // the render branch for it below is unreachable.
@@ -144,7 +146,7 @@ function UsageNotice() {
         Individual visits are never linked to one another — nothing connects one tool you
         opened to the next, so no path through the site can be reconstructed. How long a
         tool was open is recorded only as a coarse range, never an exact time, and nothing
-        you type or set is ever transmitted. The counts are handled by GoatCounter, which
+        you type or set in a tool is ever transmitted. The counts are handled by GoatCounter, which
         does not store IP addresses; the site sends each count itself, so none of
         GoatCounter's own code runs in your browser. If your browser sends a Do Not Track
         or Global Privacy Control signal, nothing is sent at all.
@@ -165,7 +167,11 @@ function UsageNotice() {
   );
 }
 
-function AboutPage() {
+function AboutPage({ fromTool }: { fromTool: string }) {
+  // Arriving by #feedback (the footer link, or a shared link) lands on the form.
+  useEffect(() => {
+    if (window.location.hash === '#feedback') document.getElementById('feedback')?.scrollIntoView();
+  }, []);
   return (
     <div className="mx-auto max-w-2xl space-y-8 py-10">
       <div className="space-y-3">
@@ -288,13 +294,15 @@ function AboutPage() {
 
       {ANALYTICS_ENABLED && <UsageNotice />}
 
-      <div className="space-y-3">
+      <div id="feedback" className="scroll-mt-24 space-y-3">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
           Feedback
         </h2>
         <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-          A channel for tool requests and bug reports is coming.
+          Spotted a bug, a confusing label, or a number that looks wrong? Want a tool that
+          is not here yet? Every note is read.
         </p>
+        <FeedbackForm tools={GROUPS} initialTool={fromTool} />
       </div>
     </div>
   );
@@ -305,6 +313,8 @@ export default function App() {
   // the header toggle still lets anyone switch.
   const [dark, setDark] = useState(true);
   const [moduleId, setModuleId] = useState<ModuleId>(initialModule);
+  /** The tool open before the About page, to preselect in the feedback form. */
+  const [fromTool, setFromTool] = useState('');
 
   // Anonymous usage counting. Off until ANALYTICS_ENABLED is flipped; this is
   // the ONLY call site, so the module lifecycle is measured in one place.
@@ -321,6 +331,7 @@ export default function App() {
   }, []);
 
   const select = (id: ModuleId) => {
+    if (id === 'about' && moduleId !== 'about') setFromTool(moduleId);
     setModuleId(id);
     window.history.replaceState(null, '', `#${id}`);
   };
@@ -393,14 +404,29 @@ export default function App() {
         {moduleId === 'walker' && <WalkerModule dark={dark} />}
         {moduleId === 'rtt' && <RttModule dark={dark} />}
         {moduleId === 'box' && <RttLiteModule dark={dark} />}
-        {moduleId === 'about' && <AboutPage />}
+        {moduleId === 'about' && <AboutPage fromTool={fromTool} />}
       </main>
 
       <footer className="mx-auto max-w-6xl px-4 pb-10 pt-4">
         <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
           FlowAndFlux · an independent personal project, not affiliated with or
           endorsed by any institution · built for anyone learning transport.
-          Physics is real; animation speed is not.
+          Physics is real; animation speed is not. ·{' '}
+          <button
+            type="button"
+            onClick={() => {
+              window.history.replaceState(null, '', '#feedback');
+              if (moduleId === 'about') {
+                document.getElementById('feedback')?.scrollIntoView({ behavior: 'smooth' });
+              } else {
+                setFromTool(moduleId);
+                setModuleId('about');
+              }
+            }}
+            className="font-medium text-sky-700 underline decoration-sky-300 underline-offset-2 hover:text-sky-900 dark:text-sky-400 dark:decoration-sky-700 dark:hover:text-sky-300"
+          >
+            Send feedback
+          </button>
         </p>
       </footer>
     </div>
