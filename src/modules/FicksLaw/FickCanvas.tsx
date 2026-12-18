@@ -119,11 +119,12 @@ export function FickCanvas({
     applyZoom(ctx, zoomRef.current, W, H);
     const pad = 8;
 
-    const cLo = Math.min(p.C1, p.C2);
+    // Walker density and color are C / C_max, measured from zero, not from
+    // the low face. Normalizing to the low face once drew a 5 mM bath as
+    // empty and emptied the canvas outright at C1 = C2.
     const cHi = Math.max(p.C1, p.C2);
-    const span = cHi - cLo || 1;
-    /** Normalized concentration at position s, for coloring. */
-    const norm = (s: number) => (concentration(p, s) - cLo) / span;
+    /** Concentration at position s as a fraction of the higher face. */
+    const norm = (s: number) => (cHi > 0 ? concentration(p, s) / cHi : 0);
 
     if (p.geometry === 'slab') {
       const geom = drawSlab(

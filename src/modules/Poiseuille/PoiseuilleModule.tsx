@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Pause, Play, RotateCcw, Sparkles } from 'lucide-react';
 import { InlineMath } from 'react-katex';
 
-import { Panel, Stat } from '../../components/ui/Panel';
+import { AXES_FIT, Panel, Stat } from '../../components/ui/Panel';
 import { Slider } from '../../components/ui/Slider';
 import { Segmented } from '../../components/ui/Segmented';
 import { EquationCard } from '../../components/ui/EquationCard';
@@ -115,7 +115,8 @@ export function PoiseuilleModule({ dark }: { dark: boolean }) {
                   between the plates, a sagging half-parabola down the film. The
                   velocity profile is not drawn here; it is what the dye BECOMES. Speed is
                   compressed exactly as in 2D, so every slider that changes how fast the
-                  fluid moves changes how fast the dye runs.
+                  fluid moves changes how fast the dye runs. The bore, gap and length are
+                  drawn on a log scale, as in 2D.
                 </p>
               </>
             ) : (
@@ -131,7 +132,9 @@ export function PoiseuilleModule({ dark }: { dark: boolean }) {
                   are physical; the speed on screen is compressed so every setting stays
                   watchable — each factor of ten in the real peak speed is a factor of two
                   here, from 10 µm/s up to 10 m/s, and pinned beyond. The real peak speed
-                  is printed on the canvas. Watch a tracer near the wall against one on the
+                  is printed on the canvas. The bore (or gap) and the length are drawn on a log
+                  scale too: doubling R widens the drawn tube by about 13% and speeds the
+                  tracers about 1.5×, while Q grows 16×. Read the scaling off the readouts. Watch a tracer near the wall against one on the
                   centerline: same fluid, same driving force, and the wall one barely
                   moves. That spread IS the profile.
                 </p>
@@ -201,7 +204,7 @@ export function PoiseuilleModule({ dark }: { dark: boolean }) {
             )}
           </Panel>
 
-          <Panel title="Profiles">
+          <Panel title="Profiles" subtitle={AXES_FIT}>
             <PoiseuilleChart params={params} dark={dark} />
           </Panel>
         </div>

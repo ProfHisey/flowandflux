@@ -1,5 +1,11 @@
 import type { ReactNode } from 'react';
 
+/** Subtitle for any chart whose axes fit themselves to the data. Such an axis
+ *  puts C and 2C at the same height, so a doubling shows only in the tick
+ *  labels; the page has to say so (non-negotiable #2). One string, so every
+ *  page words it the same way. */
+export const AXES_FIT = 'The axes rescale to fit the curves: compare tick values, not heights.';
+
 export function Panel({
   title,
   subtitle,

@@ -133,7 +133,11 @@ export function WalkerModule({ dark }: { dark: boolean }) {
               it anyway; the blue one is the only path anyone gets to live. One honest
               trick: the playback clock runs the whole horizon in a few seconds whether
               T is twenty seconds or twenty years. Speed is cosmetic; the drift-to-spread
-              ratio on screen is real.
+              ratio on screen is real. The time axis always spans the whole horizon, so a
+              longer T squeezes it. The vertical scale holds while you move a slider and
+              widens only when the walk would run off the edge; once it has widened, a doubled
+              spread can look barely larger, so read the spread off the tick labels or the
+              readouts.
             </p>
           </Panel>
         </div>

@@ -38,6 +38,15 @@ export function Slider({
   const sMax = toSlider(max);
   const sStep = log ? (sMax - sMin) / 240 : (step ?? (max - min) / 100);
 
+  // A linear slider's value is min + k*step in floating point, which can miss
+  // zero by 1e-19 and print as "4.3 × 10⁻¹⁹". Snap to the grid, and to an
+  // exact zero when the grid passes through it.
+  const snap = (v: number) => {
+    if (log) return v;
+    const s = Math.min(max, Math.max(min, min + Math.round((v - min) / sStep) * sStep));
+    return Math.abs(s) < sStep * 1e-6 ? 0 : Number(s.toPrecision(12));
+  };
+
   const display = format ? format(value) : String(Number(value.toPrecision(3)));
 
   return (
@@ -59,7 +68,7 @@ export function Slider({
         step={sStep}
         value={toSlider(value)}
         aria-valuetext={unit ? `${display} ${unit}` : display}
-        onChange={(e) => onChange(fromSlider(Number(e.target.value)))}
+        onChange={(e) => onChange(snap(fromSlider(Number(e.target.value))))}
         className="ff-range"
       />
       {hint && <p className="text-xs leading-snug text-slate-500 dark:text-slate-400">{hint}</p>}

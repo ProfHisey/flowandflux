@@ -129,6 +129,17 @@ export function FicksLawModule({ dark }: { dark: boolean }) {
               </p>
             )}
 
+            {view === '2d' && (
+              <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                Drawn to be read, not to scale. The walkers step at one fixed rate whatever
+                D is, so the D slider changes the readouts and leaves the motion alone. The
+                shading and the walker density are C as a fraction of the higher face.
+                {isSlab
+                  ? ' The wall widens with L and grows taller with A on a log scale: halving L narrows it only a little, while the flux doubles.'
+                  : ' The rings are drawn at the true ratio r₁/r₂.'}
+              </p>
+            )}
+
             {view === '2d' && isSlab && showParticles && stats && (
               <TrafficReadout stats={stats} />
             )}
@@ -248,7 +259,9 @@ export function FicksLawModule({ dark }: { dark: boolean }) {
                 onChange={(v) => set('C2', mMToMolPerCm3(v))}
                 hint={
                   params.C1 === params.C2
-                    ? 'Equal concentrations: the walking continues, the net flux is zero.'
+                    ? params.C1 > 0
+                      ? 'Equal concentrations: the walking continues, the net flux is zero.'
+                      : 'Both faces at zero: nothing in the wall to carry.'
                     : undefined
                 }
               />
@@ -471,7 +484,9 @@ function TrafficReadout({ stats }: { stats: CrossingStats }) {
         </strong>{' '}
         imbalance between two enormous one-way flows — nothing is being pushed. The blue figure
         is j = −D ∂C/∂x evaluated on the density gradient these same walkers carry, so the two
-        numbers are independent measurements of one quantity.
+        numbers are independent measurements of one quantity. Both are walkers per second of
+        the animation, with the higher face always drawn full: they follow the ratio C₂/C₁, but
+        not D, L or the overall level of C. The physical flux is j in the readouts.
       </p>
     </div>
   );

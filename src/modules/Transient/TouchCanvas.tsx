@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useCanvas } from '../../hooks/useCanvas';
 import { alphaOf, contactTemp, erf, type ContactBody } from '../../lib/transient';
+import { fmtRatio, touchFronts } from './touchFronts';
 import { rampWarm } from '../FourierLaw/FourierCanvas';
 import { applyZoom, chip2d, useWheelZoom } from '../FicksLaw/FickCanvas';
 
@@ -62,11 +63,12 @@ export function TouchCanvas({
     // range so carpet still visibly moves while copper does not teleport.
     const aL = alphaOf(left.k, left.rho, left.c);
     const aR = alphaOf(right.k, right.rho, right.c);
-    const ratio = Math.sqrt(aR / aL);
-    const comp = Math.pow(ratio, 0.5); // compress: keep ordering, tame extremes
+    // The drawn front ratio is the square root of the real one (touchFronts),
+    // printed on the canvas beside the real ratio.
+    const fronts = touchFronts(aL, aR);
     const base = (sideW * 0.16) ** 2 / TAU_REF; // px^2 per visual second
-    const aVisL = base / Math.max(comp, 1 / 4);
-    const aVisR = base * Math.min(Math.max(comp, 1 / 4), 4);
+    const aVisL = base / fronts.drawn;
+    const aVisR = base * fronts.drawn;
 
     const Tc = contactTemp(left, right);
     const tLo = Math.min(left.T, right.T, Tc);
@@ -151,7 +153,12 @@ export function TouchCanvas({
     ctx.fillText(`${right.name} · started at ${fmtT(right.T)} °C`, xc + sideW / 2, y0 - 9);
     ctx.fillStyle = dark ? '#64748b' : '#94a3b8';
     ctx.textAlign = 'right';
-    ctx.fillText(`t = ${t.toFixed(1)} s (visual clock; front-speed ordering is real, the spread compressed)`, x1, y1 + 20);
+    {
+      const faster = fronts.real >= 1 ? right.name : left.name;
+      const long = `t = ${t.toFixed(1)} s visual · the ${faster.toLowerCase()} front reaches ${fmtRatio(fronts.real)} as far, drawn ${fmtRatio(fronts.drawn)}${fronts.pinned ? ' (pinned)' : ''}`;
+      const short = `front ratio ${fmtRatio(fronts.real)} real, ${fmtRatio(fronts.drawn)} drawn`;
+      ctx.fillText(ctx.measureText(long).width <= x1 - x0 ? long : short, x1, y1 + 20);
+    }
 
     // The payload: the contact temperature, pinned to the interface.
     chip2d(ctx, xc, (y0 + y1) / 2, `contact: ${fmtT(Tc)} °C — instantly, and it stays`, dark);

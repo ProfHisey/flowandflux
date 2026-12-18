@@ -1,8 +1,9 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import {
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceDot,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -10,7 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import { peclet, profile, totalFlux, type PecletParams } from '../../lib/peclet';
-import { mMToMolPerCm3, molPerCm3TomM } from '../../lib/fick';
+import { molPerCm3TomM } from '../../lib/fick';
 import { niceAxis, sci, tick } from '../../lib/format';
 import { C_PINNED_AXIS_FLOOR_MM, C_SLIDER_MAX_MM } from './presets';
 
@@ -71,23 +72,36 @@ export function PecletChart({
   }, [pinned, params.C0, params.CL, data]);
 
   /**
-   * Same trap on the flux chart: N scales with C0, and a log axis fitted to
-   * the sweep renders every C0 identically. The ceiling is pinned to the sweep
-   * a full-scale bath would produce, so a smaller C0 visibly sits lower. The
-   * floor still follows the live curve, so nothing is ever cropped — and if
-   * either sweep is non-positive (CL > C0 drives N negative, which a log axis
-   * cannot show anyway) it falls back to recharts' own fitting.
+   * Same trap on the flux chart, and worse: the whole curve N(Pe) scales with
+   * D/L and with C0, so ANY axis recomputed from the current setup draws it on
+   * the same pixels. The Pe marker then slid along a fixed picture, and
+   * doubling D (Pe halves) put it lower on the curve while the real flux rose
+   * or held: the marker moved the wrong way for D and for L.
+   *
+   * So once the reader is driving, the flux axis is frozen where it stood,
+   * with a decade of room each side, and only ever widens (to whole decades)
+   * if the curve would leave it. Inside that fixed frame the curve rises and
+   * falls with the flux, and the dot at the live Pe moves the way N does. A
+   * preset unfreezes it. A non-positive sweep (CL > C0 drives N negative,
+   * which a log axis cannot show) falls back to recharts' own fitting.
    */
+  const frozen = useRef<[number, number] | null>(null);
   const nDomain = useMemo((): [number, number] | ['auto', 'auto'] => {
-    if (!pinned) return ['auto', 'auto'];
-    const positive = (xs: number[]) => xs.filter((n) => Number.isFinite(n) && n > 0);
-    const live = positive(fluxSweep.map((d) => d.N));
-    const full = positive(
-      sweep({ ...params, C0: mMToMolPerCm3(C_SLIDER_MAX_MM) }).map((d) => d.N),
-    );
-    if (!live.length || !full.length) return ['auto', 'auto'];
-    return [Math.min(...live, ...full), Math.max(...full)];
-  }, [pinned, params, fluxSweep]);
+    if (!pinned) {
+      frozen.current = null;
+      return ['auto', 'auto'];
+    }
+    const live = fluxSweep.map((d) => d.N).filter((n) => Number.isFinite(n) && n > 0);
+    if (live.length < fluxSweep.length) return ['auto', 'auto'];
+    const lo = Math.min(...live);
+    const hi = Math.max(...live);
+    let [a, b] = frozen.current ?? [lo / 10, hi * 10];
+    if (lo < a) a = 10 ** Math.floor(Math.log10(lo));
+    if (hi > b) b = 10 ** Math.ceil(Math.log10(hi));
+    frozen.current = [a, b];
+    return [a, b];
+  }, [pinned, fluxSweep]);
+  const Nnow = totalFlux(params);
 
   const grid = dark ? '#1e293b' : '#e2e8f0';
   const axis = dark ? '#64748b' : '#94a3b8';
@@ -145,6 +159,10 @@ export function PecletChart({
             />
           </LineChart>
         </ResponsiveContainer>
+        <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+          The x axis always runs from 0 to L. A longer channel squeezes the same exit layer
+          (about D/v thick) into a smaller share of the axis, so read its width off the ticks.
+        </p>
       </ChartFrame>
 
       <ChartFrame title="Flux across the regimes" formula="N(Pe), log–log">
@@ -182,6 +200,16 @@ export function PecletChart({
               stroke={dark ? '#38bdf8' : '#0284c7'}
               strokeDasharray="4 3"
             />
+            {Pe >= 0.01 && Pe <= 1e4 && Nnow > 0 && (
+              <ReferenceDot
+                x={Pe}
+                y={Nnow}
+                r={4}
+                fill={dark ? '#38bdf8' : '#0284c7'}
+                stroke="none"
+                ifOverflow="extendDomain"
+              />
+            )}
             <Line
               type="monotone"
               dataKey="N"
@@ -194,7 +222,11 @@ export function PecletChart({
         </ResponsiveContainer>
         <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
           Flat floor at small Pe: diffusion sets the rate, flow is decoration. Slope-1
-          climb at large Pe: N = vC₀, diffusion is decoration. The knee is Pe ≈ 1.
+          climb at large Pe: N = vC₀, diffusion is decoration. The knee is Pe ≈ 1. The curve
+          sweeps v at the current D and L; the dot is the flux now.
+          {pinned
+            ? ' While you drive the sliders this axis holds still, so the curve and the dot move the way the flux does.'
+            : ' The axes fit this preset; move any slider and the flux axis holds still from then on.'}
         </p>
       </ChartFrame>
     </div>

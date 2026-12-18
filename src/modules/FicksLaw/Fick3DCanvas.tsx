@@ -152,9 +152,9 @@ export function Fick3DCanvas({
       });
     };
 
-    const cLo = Math.min(p.C1, p.C2);
-    const span = Math.abs(p.C1 - p.C2) || 1;
-    const normAt = (s: number) => (concentration(p, s) - cLo) / span;
+    // C / C_max from zero, as in 2D, so equal faces fill the wall evenly.
+    const cHi = Math.max(p.C1, p.C2);
+    const normAt = (s: number) => (cHi > 0 ? concentration(p, s) / cHi : 0);
 
     const faint = dark ? 'rgba(148,163,184,0.35)' : 'rgba(148,163,184,0.55)';
     const solid = dark ? '#64748b' : '#94a3b8';

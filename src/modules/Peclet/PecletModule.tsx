@@ -94,7 +94,10 @@ export function PecletModule({ dark }: { dark: boolean }) {
               number equals the physical one (clamped at 60 so extreme presets stay
               watchable). Speeds are cosmetic, but the ratio — which is this module's
               entire subject — is real. The amber curve is the analytic solution;
-              the walkers, who have never seen it, keep landing on it.
+              the walkers, who have never seen it, keep landing on it. They take Pe and
+              nothing else: the upstream bath is always drawn full and the downstream one
+              empty, so the shape is right for any baths, while C₀ and C_L move only the
+              readouts and the charts.
             </p>
           </Panel>
 

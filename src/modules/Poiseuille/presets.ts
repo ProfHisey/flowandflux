@@ -53,7 +53,9 @@ export const PRESETS: Preset[] = [
       'A 0.2 mm film of water running down glass, driven by nothing but its own weight. No pump anywhere — gravity is the pressure gradient.',
     check: 'v̄ = ρgh²/3μ ≈ 13 cm/s, and the wall shear τ = ρgh ≈ 2 Pa carries the entire weight of the sheet',
     params: {
-      geometry: 'film', mu: 1e-3, rho: 1000, dP: 0, L: 0.3, R: 5e-4, h: 2e-4, W: 0.5,
+      // dP is hidden for a film (gravity drives it), but it carries over if the
+      // reader switches geometry, so it must sit inside the 1 Pa to 100 kPa slider.
+      geometry: 'film', mu: 1e-3, rho: 1000, dP: 1000, L: 0.3, R: 5e-4, h: 2e-4, W: 0.5,
     },
   },
 ];

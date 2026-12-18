@@ -175,13 +175,22 @@ function seed(p: RttParams, key: string): Sim {
   // and the "no flows ⟹ no gap" promise fails by a fraction of a percent.
   const lump = p.face === 'wealth' && p.mdot === 0;
   for (let i = 0; i < count; i++) {
-    const y = 0.06 + 0.88 * fluxWeightedY(Math.random(), p.parabolic);
+    // Parcels already IN the duct at steady state sit area-weighted (uniform
+    // across the stream): they enter flux-weighted, but each stays a time
+    // proportional to 1/u, which cancels it. Only ENTERING parcels are
+    // flux-weighted (below). The mixing-cup canvas documents the same trap.
+    // Y is the true cross-stream position and sets the speed; the 0.06 inset
+    // is cosmetic, keeping dots off the drawn walls, and must never feed u
+    // (it once ran parabolic parcels about 27% fast and cut the water in the
+    // box by about 16%).
+    const Y = Math.min(0.999, Math.max(0.001, Math.random()));
+    const y = 0.06 + 0.88 * Y;
     parcels.push({
       x: lump
         ? (p.box0 + 0.015 + 0.05 * Math.random()) * p.L
         : -0.02 * p.L + Math.random() * 1.04 * p.L,
       y,
-      u: profileVelocity(y, u, p.parabolic),
+      u: profileVelocity(Y, u, p.parabolic),
       b: bIn,
       m: 1,
       tagged: false,
@@ -357,8 +366,9 @@ export function RttCanvas({
         let guard = 0;
         while (sim.injAcc >= 1 && guard++ < 400) {
           sim.injAcc -= 1;
-          const y = 0.06 + 0.88 * fluxWeightedY(Math.random(), p.parabolic);
-          const u = profileVelocity(y, uIn, p.parabolic);
+          const Y = fluxWeightedY(Math.random(), p.parabolic);
+          const y = 0.06 + 0.88 * Y; // drawn inset only; u comes from Y
+          const u = profileVelocity(Y, uIn, p.parabolic);
           sim.parcels.push({
             x: -0.03 * p.L + Math.random() * u * dt,
             y,

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Pause, Play, RotateCcw } from 'lucide-react';
 import { InlineMath } from 'react-katex';
 
-import { Panel, Stat } from '../../components/ui/Panel';
+import { AXES_FIT, Panel, Stat } from '../../components/ui/Panel';
 import { Slider } from '../../components/ui/Slider';
 import { Segmented } from '../../components/ui/Segmented';
 import { EquationCard } from '../../components/ui/EquationCard';
@@ -161,7 +161,7 @@ export function StokesModule({ dark }: { dark: boolean }) {
             )}
           </Panel>
 
-          <Panel title="Histories and scalings">
+          <Panel title="Histories and scalings" subtitle={AXES_FIT}>
             <StokesChart params={params} dark={dark} />
           </Panel>
         </div>
@@ -217,7 +217,7 @@ export function StokesModule({ dark }: { dark: boolean }) {
                 min={1}
                 max={1e6}
                 log
-                format={(v) => (v < 2 ? '1 (gravity)' : `${sci(v)} × g`)}
+                format={(v) => (v < 1.005 ? '1 (gravity)' : `${sci(v)} × g`)}
                 onChange={(v) => set('gFactor', v)}
                 hint="v∞ scales linearly with g — the one honest shortcut."
               />
@@ -225,7 +225,7 @@ export function StokesModule({ dark }: { dark: boolean }) {
                 label="Distance to settle, L"
                 value={params.Lint}
                 min={1e-3}
-                max={1}
+                max={100}
                 log
                 format={lengthM}
                 onChange={(v) => set('Lint', v)}

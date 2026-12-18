@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Pause, Play, RotateCcw, Zap } from 'lucide-react';
 import { InlineMath } from 'react-katex';
 
-import { Panel, Stat } from '../../components/ui/Panel';
+import { AXES_FIT, Panel, Stat } from '../../components/ui/Panel';
 import { Slider } from '../../components/ui/Slider';
 import { EquationCard } from '../../components/ui/EquationCard';
 
@@ -153,7 +153,7 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
           {/* ------------------------------------------------- readouts */}
           <Panel
             title="Readouts"
-            subtitle="Physical numbers for the setup on the right. The canvas above runs on its own visual clock."
+            subtitle="Physical numbers for the setup on the right. The cloud above runs on its own visual clock and visual D: the release buttons change it, the sliders do not."
           >
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               <Stat
@@ -237,7 +237,7 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
             )}
           </Panel>
 
-          <Panel title="Profiles">
+          <Panel title="Profiles" subtitle={AXES_FIT}>
             <UnsteadyChart params={params} mode={release} cargo={cargo} dark={dark} />
           </Panel>
         </div>
@@ -335,6 +335,7 @@ export function UnsteadyModule({ dark }: { dark: boolean }) {
                 log
                 format={timeS}
                 onChange={(v) => set('t', v)}
+                hint="Sets the readouts and the profiles. The cloud above runs on its own visual clock, whatever t is."
               />
               <Slider
                 label="Distance of interest, L"

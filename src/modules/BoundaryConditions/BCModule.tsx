@@ -54,6 +54,11 @@ interface UnitSet {
   hRange: [number, number];
   valRange: [number, number];
   fluxRange: [number, number];
+  /** Slider steps for the two ranges that straddle zero. The default step
+   *  (range/100) put zero off the grid, so a sealed face or a body with no
+   *  generation could not be set again once touched. These land on zero. */
+  genStep: number;
+  fluxStep: number;
 }
 
 const UNITS: Record<Cargo, UnitSet> = {
@@ -65,6 +70,7 @@ const UNITS: Record<Cargo, UnitSet> = {
     lenUnit: 'm', fluxUnit: 'W/m²',
     lRange: [0.005, 0.12], kRange: [0.05, 60], genRange: [-3000, 6000],
     hRange: [0.5, 500], valRange: [0, 70], fluxRange: [-2000, 4000],
+    genStep: 50, fluxStep: 50,
   },
   mass: {
     sym: 'C', unit: 'mM', long: 'concentration',
@@ -74,6 +80,7 @@ const UNITS: Record<Cargo, UnitSet> = {
     lenUnit: 'cm', fluxUnit: 'mM·cm/s',
     lRange: [0.01, 0.6], kRange: [1e-7, 1e-4], genRange: [-4e-3, 4e-3],
     hRange: [1e-5, 1e-1], valRange: [0, 12], fluxRange: [-2e-3, 4e-3],
+    genStep: 5e-5, fluxStep: 5e-5,
   },
 };
 
@@ -181,7 +188,7 @@ export function BoundaryConditionsModule({ dark }: { dark: boolean }) {
                     ariaLabel="View dimension"
                     value={dim}
                     options={[
-                      { value: '2d', label: '2D', title: 'The profile against position — this is the view that carries the numbers' },
+                      { value: '2d', label: '2D', title: 'The profile against position, drawn to fit; the numbers are in the panel below' },
                       { value: '3d', label: '3D', title: 'The same profile painted on a cut through the body' },
                     ]}
                     onChange={setDim}
@@ -215,7 +222,11 @@ export function BoundaryConditionsModule({ dark }: { dark: boolean }) {
               where it sits; a <strong>film</strong> nails neither on its own and ties
               them to each other instead. Everything on this page is read from the
               closed forms in <code>lib/bcprofile.ts</code>, checked against a
-              hand-worked slab before any of it was drawn.
+              hand-worked slab before any of it was drawn. The picture shows shape and
+              direction, not size: the body is always drawn the same width and the vertical
+              axis fits the profile, with no scale on either. Doubling L or the generation
+              can leave the picture unchanged, so read any scaling in <strong>Read off the
+              profile</strong>, below.
             </p>
           </Panel>
         </div>
@@ -340,6 +351,7 @@ export function BoundaryConditionsModule({ dark }: { dark: boolean }) {
                 value={v.gen}
                 min={u.genRange[0]}
                 max={u.genRange[1]}
+                step={u.genStep}
                 onChange={(x) => set({ gen: x })}
                 hint="Negative is consumption — the same symbol with a minus sign, and the profile sags instead of bulging."
               />
@@ -384,6 +396,7 @@ export function BoundaryConditionsModule({ dark }: { dark: boolean }) {
                   value={v.innerFlux}
                   min={u.fluxRange[0]}
                   max={u.fluxRange[1]}
+                  step={u.fluxStep}
                   onChange={(x) => set({ innerFlux: x })}
                   hint="Zero is a sealed or insulated face — the case worth looking at first."
                 />
@@ -414,6 +427,7 @@ export function BoundaryConditionsModule({ dark }: { dark: boolean }) {
                   value={v.outerFlux}
                   min={u.fluxRange[0]}
                   max={u.fluxRange[1]}
+                  step={u.fluxStep}
                   onChange={(x) => set({ outerFlux: x })}
                   hint="Set it to zero and seal the body. With generation running, nothing steady can exist."
                 />

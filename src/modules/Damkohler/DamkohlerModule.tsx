@@ -238,7 +238,9 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
               {bulkLaw === 'mm' ? ', with C_s/K_m pinned between 0.01 and 100,' : ''} so the
               extremes stay watchable. When reactions are rare, both clocks run faster by one
               shared factor, printed on the canvas, which leaves Da as it is. A new setting starts
-              the walkers on its own steady state.
+              the walkers on its own steady state.{' '}
+              {dim === '2d' &&
+                'The slab is drawn in x/L: its width follows L only on a log scale, so every mark sits at its share of L. Double L and the dashed δ or x* line moves toward the bath on screen, while its length in cm, in the readouts, stays put.'}
             </p>
           </Panel>
         </div>
@@ -329,7 +331,7 @@ export function DamkohlerModule({ dark }: { dark: boolean }) {
                 label="Reactions, counted · predicted"
                 value={stats && stats.events >= MIN_EVENTS ? `${stats.rxRate.toFixed(1)} · ${stats.predicted.toFixed(1)}` : '…'}
                 unit="per s"
-                hint="walkers per second of animation, averaged since the last change: the count converges on the formula"
+                hint="walkers per second of animation, averaged since the last change: the count converges on the formula. Animation units: a larger D lowers Da and so the count, while the real rate in the readouts rises"
               />
             </div>
             {preset && (

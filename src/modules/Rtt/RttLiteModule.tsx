@@ -40,11 +40,13 @@ export function RttLiteModule({ dark }: { dark: boolean }) {
     setStats(s);
     setHistory((h) => (h.length > 220 ? [...h.slice(-180), s] : [...h, s]));
   }, []);
+  // A switch to 3D clears the counts too: 3D counts nothing, so the accounts
+  // show dashes there rather than numbers frozen from the 2D run.
   useEffect(() => {
     setHistory([]);
     setStats(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resetTick, params.mdot, params.flowFluct, params.L, params.tauC, params.parabolic]);
+  }, [dim, resetTick, params.mdot, params.flowFluct, params.L, params.tauC, params.parabolic]);
 
   const uIn = params.mdot / (RHO_WATER * DUCT_AREA);
   const preset = PRESETS.find((pr) => pr.id === presetId);
@@ -99,14 +101,23 @@ export function RttLiteModule({ dark }: { dark: boolean }) {
             )}
             <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
               {dim === '2d'
-                ? 'The dashed box is the region we are keeping accounts for. Drag either colored face to change it. The ringed dots are the water that was inside when we started watching — follow them out. The chips above the box are counts: how much crossed in, how much crossed out, and how the amount inside is changing. Nothing is being calculated from a formula; the formula is what the counts obey.'
+                ? 'The dashed box is the region we are keeping accounts for. Drag either colored face to change it. The ringed dots are the water that was inside when we started watching — follow them out. The chips above the box are counts: how much crossed in, how much crossed out, and how the amount inside is changing. Nothing is being calculated from a formula; the formula is what the counts obey. Forty dots enter every second whatever the flow, so each dot is ṁ/40 of water: double ṁ and half as many dots, each twice as heavy, hold the same water in the box.'
                 : 'The box has six faces. Water crosses only two of them; nothing passes through the top, bottom, or sides. Rotate until you believe it — it is why the bookkeeping only ever needs an "in" and an "out".'}
             </p>
           </Panel>
         </div>
 
         <div className="order-3 space-y-5 lg:col-start-1 lg:row-start-2">
-          <Panel title="The accounts" subtitle="Three counts, made independently. Watch them agree.">
+          <Panel
+            title="The accounts"
+            subtitle={
+              dim === '3d'
+                ? 'Counted in the 2D view only: switch back to 2D to keep the accounts.'
+                : !stats
+                  ? running ? 'Counting…' : 'Paused since the last change: press play to count.'
+                  : 'Three counts, made independently. Watch them agree.'
+            }
+          >
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               <Stat label="made inside" value={rate(stats?.source)} unit="kg/s" tone="warm" hint="water is neither created nor destroyed: zero, always" />
               <Stat label="piling up inside" value={rate(stats?.storage)} unit="kg/s" hint="the amount in the box, differenced" />
@@ -122,7 +133,7 @@ export function RttLiteModule({ dark }: { dark: boolean }) {
               </span>
             </div>
             <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              <Stat label="water in the box" value={fmt(stats?.massInBox ?? 0)} unit="kg" hint="rises when in > out, falls when out > in" />
+              <Stat label="water in the box" value={stats ? fmt(stats.massInBox) : '—'} unit="kg" hint="rises when in > out, falls when out > in" />
               <Stat label="the dye" value={stats ? `${stats.tagInBox} in · ${stats.tagCount - stats.tagInBox} gone` : '—'} unit="" hint="the water that was inside when we started" />
               <Stat label="speed" value={uIn.toFixed(2)} unit="m/s" hint={`ṁ/ρA in a 10 cm² duct — ${(params.L / uIn).toFixed(1)} s end to end`} />
             </div>
@@ -162,7 +173,7 @@ export function RttLiteModule({ dark }: { dark: boolean }) {
                 step={5}
                 format={(v) => v.toFixed(0)}
                 onChange={(v) => set('flowFluct', v / 100)}
-                hint="How much the inflow swings. Zero is a perfectly steady tap."
+                hint="How much the inflow swings. Zero is a perfectly steady tap. The swing changes how much enters while every dot keeps its speed, so the water bunches up and the box can hold more or less of it: a stand-in that lets the storage term show. Real water in a rigid duct would surge all at once, with nothing stored."
               />
               <Slider
                 label="How long a gust lasts"

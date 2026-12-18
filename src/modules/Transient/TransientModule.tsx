@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Pause, Play, Zap } from 'lucide-react';
 import { InlineMath } from 'react-katex';
 
-import { Panel, Stat } from '../../components/ui/Panel';
+import { AXES_FIT, Panel, Stat } from '../../components/ui/Panel';
 import { Slider } from '../../components/ui/Slider';
 import { Segmented } from '../../components/ui/Segmented';
 import { EquationCard } from '../../components/ui/EquationCard';
@@ -110,7 +110,10 @@ export function TransientModule({ dark }: { dark: boolean }) {
               are the two thermal penetration depths. Your nerves live at the
               interface, so what you feel is the contact temperature: a contest of
               effusivities e = √(kρc), not of temperatures. That is the entire mystery
-              of why 20 °C tile is "cold" and 20 °C carpet is not.
+              of why 20 °C tile is "cold" and 20 °C carpet is not. The picture runs on a
+              visual clock, and the gap between the fronts is compressed: each front ratio is
+              drawn as its square root, pinned at 4×, and the canvas prints the real one. The
+              profiles below use the real time and the real α.
             </p>
           </Panel>
         </div>
@@ -273,7 +276,7 @@ export function TransientModule({ dark }: { dark: boolean }) {
             )}
           </Panel>
 
-          <Panel title="Profiles — physical time and α">
+          <Panel title="Profiles — physical time and α" subtitle={AXES_FIT}>
             <TouchChart left={left} right={right} t={touchTime} dark={dark} />
           </Panel>
         </div>

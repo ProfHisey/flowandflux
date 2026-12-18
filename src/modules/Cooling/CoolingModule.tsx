@@ -1,8 +1,8 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, Zap } from 'lucide-react';
 import { InlineMath } from 'react-katex';
 
-import { Panel, Stat } from '../../components/ui/Panel';
+import { AXES_FIT, Panel, Stat } from '../../components/ui/Panel';
 import { Slider } from '../../components/ui/Slider';
 import { EquationCard } from '../../components/ui/EquationCard';
 
@@ -62,6 +62,21 @@ export function CoolingModule({ dark }: { dark: boolean }) {
     [params],
   );
   const lumpedOk = derived.Bi < 0.1;
+
+  // A paused picture must agree with the readouts. While it runs, a change of
+  // tau only changes the pace (theta is stepped, so nothing jumps); while it is
+  // paused, re-solve theta at the time it is showing, or a scrub followed by a
+  // new h left the old temperature on screen. The repaint itself is queued on
+  // the next animation frame, after this effect.
+  const runningRef = useRef(running);
+  useEffect(() => {
+    runningRef.current = running;
+  }, [running]);
+  useEffect(() => {
+    if (runningRef.current) return;
+    const t = flowClock.current.t;
+    flowClock.current = { theta: Math.exp(-t / derived.tau), t };
+  }, [derived.tau]);
 
   return (
     <div className="space-y-5">
@@ -232,7 +247,14 @@ export function CoolingModule({ dark }: { dark: boolean }) {
         </div>
 
         <div className="order-3 space-y-5 lg:col-start-1 lg:row-start-2">
-          <Panel title="Readouts" subtitle="Every value carries its units. Check them.">
+          <Panel
+            title="Readouts"
+            subtitle={
+              view === 'fin'
+                ? 'These belong to the lumped object in the Flow view. The fin’s own numbers are the labels on its picture.'
+                : 'Every value carries its units. Check them.'
+            }
+          >
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               <Stat
                 label={<InlineMath math="\tau = \rho V c_p / hA" />}
@@ -296,7 +318,7 @@ export function CoolingModule({ dark }: { dark: boolean }) {
             )}
           </Panel>
 
-          <Panel title="History">
+          <Panel title="History" subtitle={AXES_FIT}>
             <CoolingChart params={params} dark={dark} />
           </Panel>
         </div>

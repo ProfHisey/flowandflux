@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useCanvas } from '../../hooks/useCanvas';
 import { alphaOf, contactTemp, erf, type ContactBody } from '../../lib/transient';
+import { touchFronts } from './touchFronts';
 import { rampWarm } from '../FourierLaw/FourierCanvas';
 import {
   FAINT,
@@ -62,10 +63,10 @@ export function Touch3DCanvas({
 
     const aL = alphaOf(left.k, left.rho, left.c);
     const aR = alphaOf(right.k, right.rho, right.c);
-    const comp = Math.pow(Math.sqrt(aR / aL), 0.5);
+    const fronts = touchFronts(aL, aR);
     const base = (half * 0.32) ** 2 / TAU_REF;
-    const aVisL = base / Math.max(comp, 1 / 4);
-    const aVisR = base * Math.min(Math.max(comp, 1 / 4), 4);
+    const aVisL = base / fronts.drawn;
+    const aVisR = base * fronts.drawn;
 
     const Tc = contactTemp(left, right);
     const tLo = Math.min(left.T, right.T, Tc);

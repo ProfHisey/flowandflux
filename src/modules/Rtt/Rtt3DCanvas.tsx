@@ -97,10 +97,13 @@ export function Rtt3DCanvas({
       const bIn = p.face === 'mass' ? 1 : p.face === 'momentum' ? uBar : p.bIn;
       const lump = p.face === 'wealth' && p.mdot === 0; // one blob, bought at once — see RttCanvas
       for (let i = 0; i < count; i++) {
-        const y = 0.08 + 0.84 * fluxWeightedY(Math.random(), p.parabolic);
+        // Residents area-weighted, speed from the true position Y; the 0.08
+        // inset is drawing only (see RttCanvas).
+        const Y = Math.min(0.999, Math.max(0.001, Math.random()));
+        const y = 0.08 + 0.84 * Y;
         parcels.push({
           x: lump ? (p.box0 + 0.015 + 0.05 * Math.random()) * p.L : Math.random() * p.L, y, z: Math.random(),
-          u: profileVelocity(y, uBar, p.parabolic), b: bIn, m: 1, tagged: false,
+          u: profileVelocity(Y, uBar, p.parabolic), b: bIn, m: 1, tagged: false,
         });
       }
       sim = { key, parcels, eta: 0, tPhys: 0, injAcc: 0, P: p.bIn };
@@ -142,9 +145,10 @@ export function Rtt3DCanvas({
       let guard = 0;
       while (sim.injAcc >= 1 && guard++ < 200) {
         sim.injAcc -= 1;
-        const y = 0.08 + 0.84 * fluxWeightedY(Math.random(), p.parabolic);
+        const Y = fluxWeightedY(Math.random(), p.parabolic);
+        const y = 0.08 + 0.84 * Y;
         const uIn = p.face === 'momentum' ? bInNow : uBar;
-        const u = profileVelocity(y, uIn, p.parabolic);
+        const u = profileVelocity(Y, uIn, p.parabolic);
         sim.parcels.push({ x: -0.02 * p.L, y, z: 0.06 + 0.88 * Math.random(), u, b: p.face === 'momentum' ? u : bInNow, m: 1, tagged: false });
       }
       sim.parcels = sim.parcels.filter((q) => q.tagged || q.x < 1.04 * p.L);

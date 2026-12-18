@@ -93,16 +93,27 @@ export interface ProfilePoint {
   Cdiff: number;
 }
 
-/** Sampled profile, with the Pe = 0 straight line as a reference. */
+/** Sampled profile, with the Pe = 0 straight line as a reference.
+ *
+ *  A uniform grid of n points cannot see the exit layer once it is thinner
+ *  than L/n (Pe above about 100 at n = 140): the curve showed a corner
+ *  instead of a layer. So at large Pe, extra points are packed into the last
+ *  stretch of channel, log-spaced in the distance from the exit down to a
+ *  hundredth of the layer thickness 1/Pe. */
 export function profile(p: PecletParams, n = 140): ProfilePoint[] {
-  const out: ProfilePoint[] = [];
-  for (let i = 0; i <= n; i++) {
-    const xi = i / n;
-    out.push({
-      x: xi * p.L,
-      C: p.C0 + (p.CL - p.C0) * theta(peclet(p), xi),
-      Cdiff: p.C0 + (p.CL - p.C0) * xi,
-    });
+  const Pe = peclet(p);
+  const xis: number[] = [];
+  for (let i = 0; i <= n; i++) xis.push(i / n);
+  if (Pe > 10) {
+    const lo = Math.log10(0.01 / Pe);
+    const hi = Math.log10(1 / n);
+    const m = 60;
+    for (let k = 0; k < m; k++) xis.push(1 - 10 ** (lo + ((hi - lo) * k) / (m - 1)));
+    xis.sort((a, b) => a - b);
   }
-  return out;
+  return xis.map((xi) => ({
+    x: xi * p.L,
+    C: p.C0 + (p.CL - p.C0) * theta(Pe, xi),
+    Cdiff: p.C0 + (p.CL - p.C0) * xi,
+  }));
 }

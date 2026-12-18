@@ -61,12 +61,15 @@ export function RttModule({ dark }: { dark: boolean }) {
     setStats(s);
     setHistory((h) => (h.length > 220 ? [...h.slice(-180), s] : [...h, s]));
   }, []);
-  // A reseed clears the trace: the history is the current experiment's.
+  // A reseed clears the trace: the history is the current experiment's. So
+  // does a switch to 3D, which counts nothing: the ledger shows dashes there
+  // instead of numbers frozen from the 2D run (or inlet values standing in
+  // for measurements, which made the heater look idle).
   useEffect(() => {
     setHistory([]);
     setStats(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resetTick, face, params.mdot, params.bIn, params.bFluct, params.flowFluct, params.rho, params.source, params.L, params.tauC, params.V0, params.parabolic]);
+  }, [dim, resetTick, face, params.mdot, params.bIn, params.bFluct, params.flowFluct, params.rho, params.source, params.L, params.tauC, params.V0, params.parabolic]);
 
   const derived = useMemo(() => {
     const uIn = face === 'wealth' ? 1 : params.mdot / (RHO_WATER * DUCT_AREA);
@@ -139,7 +142,16 @@ export function RttModule({ dark }: { dark: boolean }) {
         </div>
 
         <div className="order-3 space-y-5 lg:col-start-1 lg:row-start-2">
-          <Panel title="The ledger" subtitle="Four terms, three independent measurements, one identity. Every value carries its units.">
+          <Panel
+            title="The ledger"
+            subtitle={
+              dim === '3d'
+                ? 'Counted in the 2D view only: switch back to 2D to run the ledger.'
+                : !stats
+                  ? running ? 'Counting…' : 'Paused since the last change: press play to count.'
+                  : 'Four terms, three independent measurements, one identity. Every value carries its units.'
+            }
+          >
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               <Stat label={<span>source · <InlineMath math="dB_{sys}/dt" /></span>} value={rate(stats?.source)} unit={f.rateUnit} tone="warm" hint={f.sourceHint} />
               <Stat label={<span>storage · <InlineMath math="\tfrac{d}{dt}\!\int_{CV}\rho b\,dV" /></span>} value={rate(stats?.storage)} unit={f.rateUnit} hint="the contents, differenced frame to frame" />
@@ -158,14 +170,14 @@ export function RttModule({ dark }: { dark: boolean }) {
             <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {face === 'mass' && (
                 <>
-                  <Stat label="ṁ in" value={fmtRate(stats?.mIn ?? params.mdot)} unit="kg/s" hint="through the upstream face" />
-                  <Stat label="ṁ out" value={fmtRate(stats?.mOut ?? params.mdot)} unit="kg/s" hint="through the downstream face — the same, delayed" />
-                  <Stat label="mass in the box" value={fmtRate(stats?.massInBox ?? 0)} unit="kg" hint="rises when in > out, falls when out > in" />
+                  <Stat label="ṁ in" value={stats ? fmtRate(stats.mIn) : '—'} unit="kg/s" hint="through the upstream face" />
+                  <Stat label="ṁ out" value={stats ? fmtRate(stats.mOut) : '—'} unit="kg/s" hint="through the downstream face — the same, delayed" />
+                  <Stat label="mass in the box" value={stats ? fmtRate(stats.massInBox) : '—'} unit="kg" hint="rises when in > out, falls when out > in" />
                 </>
               )}
               {face === 'momentum' && (
                 <>
-                  <Stat label={<InlineMath math="u_{out}\ \text{measured}" />} value={(stats?.bOutAvg ?? derived.uIn).toFixed(3)} unit="m/s" hint="mass-weighted, at the downstream face" />
+                  <Stat label={<InlineMath math="u_{out}\ \text{measured}" />} value={stats ? stats.bOutAvg.toFixed(3) : '—'} unit="m/s" hint="mass-weighted, at the downstream face" />
                   <Stat
                     label={<InlineMath math="u_{in} + F/\dot m" />}
                     value={derived.predicted!.toFixed(3)}
@@ -177,12 +189,12 @@ export function RttModule({ dark }: { dark: boolean }) {
                         : 'the steady momentum balance, by hand'
                     }
                   />
-                  <Stat label="momentum flux jump" value={fmtRate(((stats?.outflux ?? 0) - (stats?.influx ?? 0)))} unit="N" hint="out − in: equals the push once storage averages out" />
+                  <Stat label="momentum flux jump" value={stats ? fmtRate(stats.outflux - stats.influx) : '—'} unit="N" hint="out − in: equals the push once storage averages out" />
                 </>
               )}
               {face === 'energy' && (
                 <>
-                  <Stat label={<InlineMath math="T_{out}\ \text{measured}" />} value={(stats?.bOutAvg ?? params.bIn).toFixed(2)} unit="°C" hint="mass-weighted, at the downstream face" />
+                  <Stat label={<InlineMath math="T_{out}\ \text{measured}" />} value={stats ? stats.bOutAvg.toFixed(2) : '—'} unit="°C" hint="mass-weighted, at the downstream face" />
                   <Stat
                     label={<InlineMath math="T_{in} + Q/\dot m c_p" />}
                     value={derived.predicted!.toFixed(2)}
@@ -194,7 +206,7 @@ export function RttModule({ dark }: { dark: boolean }) {
                         : 'the first law for an open system, by hand'
                     }
                   />
-                  <Stat label="enthalpy flux jump" value={fmtRate(((stats?.outflux ?? 0) - (stats?.influx ?? 0)) * CP_WATER)} unit="W" hint="out − in: equals the heater once storage averages out" />
+                  <Stat label="enthalpy flux jump" value={stats ? fmtRate((stats.outflux - stats.influx) * CP_WATER) : '—'} unit="W" hint="out − in: equals the heater once storage averages out" />
                 </>
               )}
               {face === 'wealth' && (
@@ -232,11 +244,11 @@ export function RttModule({ dark }: { dark: boolean }) {
             subtitle="⟨n b⟩ = ⟨n⟩⟨b⟩ + ⟨n′b′⟩ at the inlet. Mean × mean is what a steady-state calculation assumes; the difference is what surges carry."
           >
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              <Stat label="mean × mean" value={fmtRate((stats ? stats.meanN * stats.meanB : 0) * scale)} unit={f.rateUnit} hint={f.meanMeanHint} />
-              <Stat label="measured ⟨n b⟩" value={fmtRate((stats?.meanNB ?? 0) * scale)} unit={f.rateUnit} hint="what actually crossed, averaged over the window" />
+              <Stat label="mean × mean" value={stats ? fmtRate(stats.meanN * stats.meanB * scale) : '—'} unit={f.rateUnit} hint={f.meanMeanHint} />
+              <Stat label="measured ⟨n b⟩" value={stats ? fmtRate(stats.meanNB * scale) : '—'} unit={f.rateUnit} hint="what actually crossed, averaged over the window" />
               <Stat
                 label="⟨n′b′⟩"
-                value={fmtRate((stats?.cov ?? 0) * scale)}
+                value={stats ? fmtRate(stats.cov * scale) : '—'}
                 unit={f.rateUnit}
                 tone={Math.abs(stats?.cov ?? 0) * scale > 1e-9 ? 'warm' : 'default'}
                 hint={f.covHint}
@@ -352,7 +364,11 @@ export function RttModule({ dark }: { dark: boolean }) {
                     step={5}
                     format={(v) => v.toFixed(0)}
                     onChange={(v) => set('flowFluct', v / 100)}
-                    hint={face === 'wealth' ? 'How much the buying rate swings.' : 'How much the mass flow swings about its mean.'}
+                    hint={
+                      face === 'wealth'
+                        ? 'How much the buying rate swings.'
+                        : 'How much the mass flow swings about its mean. The swing changes how much enters while every parcel keeps its speed, so the stream bunches up and the box can store mass: a compressible stand-in. Water in a rigid duct would surge all at once, with nothing stored.'
+                    }
                   />
                   {face === 'energy' && (
                     <Slider label="Inlet temperature swings" unit="± K" value={params.bFluct} min={0} max={15} step={0.5} format={(v) => v.toFixed(1)} onChange={(v) => set('bFluct', v)} />
